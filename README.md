@@ -25,6 +25,20 @@ A page with the Mac's load on top and the session lists below:
   `claude --resume <id> --remote-control <name>`, so the conversation comes back and the session shows up again in the
   Claude app (Remote Control).
 
+At the bottom:
+
+- **Close all**: closes every open, unprotected session, each saved first. When some are working, it asks: close all
+  anyway, only the idle ones, or cancel. It stops at the first "iTerm did not answer".
+- **Reopen closed**: reopens every closed session one by one; a failure is reported and the next one goes on.
+- **Check and update Claude Code** (only with `update_cmd` set): runs the
+  [update-check](https://github.com/lucas-saldanha-werneck/claude-update-check) plugin's script, sorts the changelog
+  into four groups (may break here, improves things for us, other news, does not affect us) with `classify_cmd -p`,
+  and on Confirm runs `update_cmd`, streaming its output. If the command exits 2 (it refused because sessions are open),
+  the page offers to run it again with `update_force_args`. Running sessions are never closed by this.
+
+A session closed while it was working (Close all anyway, or Stop and close on a working card) is marked "was working";
+when it is reopened and ready, `resume_message` is typed into it so it carries on. Idle sessions reopen with nothing typed.
+
 Safety:
 
 - A session that is working (status `busy` in `~/.claude/sessions/<pid>.json`) is never closed; the check runs twice,
@@ -82,6 +96,12 @@ session-park serve           run the page (what the LaunchAgent does)
   "reopen_cmd": "cd {cwd} && claude --resume {id} --remote-control {name} -n {name}",
   "keep_focus": true,
   "suggest_idle_min": 10,
+  "resume_message": "continue",
+  "update_cmd": "",
+  "update_force_args": [],
+  "update_dry_args": [],
+  "update_dry_run": false,
+  "classify_cmd": "claude",
   "load_log": "~/Library/Logs/carga-vigia/carga.jsonl"
 }
 ```
@@ -89,6 +109,11 @@ session-park serve           run the page (what the LaunchAgent does)
 `lang`: `en` or `pt`. `keep_focus`: after a reopen, give the focus back to the app that was in front.
 `suggest_idle_min`: minutes idle before a session is suggested for closing (1 to 1440; the page's gear icon writes it).
 `load_log`: the carga-vigia log for the charts; `"off"` hides them.
+`resume_message`: typed into a session that was closed while working, once it is back (`""` = nothing).
+`update_cmd`: the command that updates Claude Code (empty hides the button); `update_force_args` are added on
+"Update anyway", `update_dry_args` when `update_dry_run` is true (for testing). `classify_cmd`: a `claude`-like
+command run with `-p` to sort the changelog (empty shows the raw report). `update_check`: path of the update-check
+script (default: the newest one in the plugin cache).
 
 ### What the charts show
 

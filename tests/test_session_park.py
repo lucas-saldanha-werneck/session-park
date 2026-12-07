@@ -356,6 +356,157 @@ class TestRename(Base):
         self.assertEqual(sp.state(self.cfg, self.mac)["open"][0]["rc_url"], "")   # fixture id is too short
 
 
+class TestBulkAndResume(Base):
+    def started(self, status="idle"):
+        def go():
+            self.mac.alive_pids |= {200}
+            self.mac.sessions.add("t2")
+            self.write_session(200, SID, status, "t2:@1.%1")
+        return go
+
+    def screen_ok(self):
+        real = self.mac.tmux
+
+        def tmux(*a):
+            if a[0] == "display-message":
+                return cp("t2|100|0\n")
+            if a[0] == "capture-pane":
+                return cp(SCREEN.format(draft=""))
+            return real(*a)
+        self.mac.tmux = tmux
+
+    def test_busy_close_needs_force_and_is_marked(self):
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        with self.assertRaises(sp.Refused):
+            sp.close_session(self.cfg, self.mac, SID)
+        res = sp.close_session(self.cfg, self.mac, SID, force=True)
+        self.assertTrue(res["was_busy"])
+        e = sp.load_closed(self.cfg)[0]
+        self.assertTrue(e["was_busy"])
+        self.assertIn("was_busy_at", e)
+        self.assertTrue(sp.state(self.cfg, self.mac)["closed"][0]["was_busy"])
+
+    def test_reopen_of_a_busy_one_types_the_resume_message(self):
+        self.cfg["resume_message"] = "seguir"
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        sp.close_session(self.cfg, self.mac, SID, force=True)
+        self.mac.on_open = self.started()
+        self.screen_ok()
+        res = sp.reopen_session(self.cfg, self.mac, SID, wait_s=5)
+        self.assertTrue(res["resumed"])
+        self.assertIn(("tmux", "send-keys", "-t", "%1", "-l", "seguir"), self.mac.calls)
+        self.assertEqual(sp.load_closed(self.cfg), [])      # flag gone with the entry
+
+    def test_reopen_of_an_idle_one_types_nothing(self):
+        sp.close_session(self.cfg, self.mac, SID)
+        self.mac.on_open = self.started()
+        self.screen_ok()
+        res = sp.reopen_session(self.cfg, self.mac, SID, wait_s=5)
+        self.assertIsNone(res["resumed"])
+        self.assertFalse(any(c[:2] == ("tmux", "send-keys") for c in self.mac.calls))
+
+    def test_close_all_modes(self):
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        self.assertEqual([b["id"] for b in sp.busy_open(self.cfg, self.mac)], [SID])
+        res = sp.close_all(self.cfg, self.mac, "idle")
+        self.assertEqual((res["closed"], res["failed"]), ([], []))
+        res = sp.close_all(self.cfg, self.mac, "all")
+        self.assertEqual([c["id"] for c in res["closed"]], [SID])
+        self.assertTrue(res["closed"][0]["was_busy"])
+
+    def test_close_all_stops_when_iterm_does_not_answer(self):
+        self.mac.osa = lambda script, timeout=20: cp("", 1, "no answer")
+        res = sp.close_all(self.cfg, self.mac, "all")
+        self.assertEqual(res["failed"][0]["error"], "iterm_no_answer")
+        self.assertEqual(sp.load_closed(self.cfg), [])
+
+    def test_reopen_all_goes_on_after_a_failure(self):
+        sp.save_closed(self.cfg, [{"id": SID2, "name": "gone", "cwd": "/no/such/folder", "closed_at": 1},
+                                  {"id": SID, "name": "Proj", "cwd": self.tmp, "closed_at": 2}])
+        self.mac.sessions.discard("t1")
+        self.mac.alive_pids -= {200}
+        self.mac.on_open = self.started()
+        res = sp.reopen_all(self.cfg, self.mac)
+        self.assertEqual([f["error"] for f in res["failed"]], ["no_folder"])
+        self.assertEqual([r["id"] for r in res["reopened"]], [SID])
+
+
+class TestUpdater(unittest.TestCase):
+    REPORT = ("installed: 2.1.300 (~/x)\nnpm dist-tags: latest 2.1.302\ntarget: 2.1.302 (latest)\n"
+              "== LOCAL HITS (1): x ==\n- a\n== WEAK (0): y ==\nnone\n== OTHER LINES (2): z ==\n- b\n- c\n")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.calls = []
+
+    def cfg(self, **kw):
+        c = {"claude_dir": self.tmp, "lang": "pt", "update_check": "/x/update_check.py", "update_cmd": "/x/upd",
+             "update_force_args": ["--force"], "update_dry_args": ["--dry"], "update_dry_run": True,
+             "classify_cmd": "claude", "state_dir": self.tmp}
+        c.update(kw)
+        return c
+
+    def runner(self, report, groups):
+        def run(cmd, timeout=30, **kw):
+            self.calls.append(cmd)
+            if cmd[-1].endswith("update_check.py"):
+                return cp(report)
+            return cp(groups)
+        return run
+
+    def wait(self, u):
+        for _ in range(100):
+            if u.info["state"] not in ("checking", "updating"):
+                return u.info
+            time.sleep(0.02)
+        self.fail("still running")
+
+    def test_parse(self):
+        r = sp.parse_report(self.REPORT)
+        self.assertEqual((r["installed"], r["target"], r["newer"], r["lines"]), ("2.1.300", "2.1.302", True, 3))
+        self.assertFalse(sp.parse_report(self.REPORT.replace("2.1.302 (latest)", "2.1.300 (latest)"))["newer"])
+        g = sp.parse_groups('noise {"verdict": "ok", "may_break": ["x"], "improves": [], "news": ["n"], "not_affect": 4} end')
+        self.assertEqual((g["verdict"], g["may_break"], g["not_affect"]), ("ok", ["x"], 4))
+        self.assertIsNone(sp.parse_groups("no json"))
+
+    def test_check_sorts_into_groups(self):
+        u = sp.Updater(self.cfg(), runner=self.runner(self.REPORT, '{"verdict":"v","may_break":[],"improves":["i"],"news":[],"not_affect":2}'))
+        self.assertTrue(u.check())
+        info = self.wait(u)
+        self.assertEqual(info["state"], "ready")
+        self.assertEqual(info["groups"]["improves"], ["i"])
+        self.assertEqual(self.calls[1][:2], ["claude", "-p"])
+        self.assertIn("Brazilian Portuguese", self.calls[1][2])
+
+    def test_up_to_date_skips_the_sorting(self):
+        rep = self.REPORT.replace("2.1.302 (latest)", "2.1.300 (latest)")
+        u = sp.Updater(self.cfg(), runner=self.runner(rep, ""))
+        u.check()
+        self.assertFalse(self.wait(u)["newer"])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_update_runs_the_command_with_dry_and_force_args(self):
+        seen = []
+
+        class P:
+            def __init__(s, cmd, **kw):
+                seen.append(cmd)
+                s.stdout = iter(["line 1\n", "line 2\n"])
+
+            def wait(s):
+                return 0
+        u = sp.Updater(self.cfg(), runner=self.runner(self.REPORT, ""), popen=P)
+        self.assertTrue(u.update(force=True))
+        info = self.wait(u)
+        self.assertEqual(seen[0], ["/x/upd", "--force", "--dry"])
+        self.assertEqual((info["log"], info["rc"], info["dry_run"], info["new_version"]), (["line 1", "line 2"], 0, True, "2.1.300"))
+
+    def test_no_update_cmd_no_button(self):
+        u = sp.Updater(self.cfg(update_cmd=""))
+        self.assertFalse(u.available())
+        self.assertRaises(sp.Refused, u.update)
+
+
 class TestPackaging(unittest.TestCase):
     def test_versions_match(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

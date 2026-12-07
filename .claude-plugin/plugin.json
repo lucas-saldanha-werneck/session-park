@@ -1,6 +1,6 @@
 {
   "name": "session-park",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Close idle Claude Code terminal sessions from your phone and reopen them where they were, with the Mac's CPU and memory on the same page.",
   "author": {
     "name": "Lucas Saldanha Werneck",
