@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121315">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<title>Sessions</title>
+<style>
+:root{--bg:#121315;--card:#1b1d21;--line:#2a2d33;--tx:#ecebe7;--mut:#9a9ca3;--acc:#ff4e45;--ok:#5fd38d;--warn:#ffb347}
+*{box-sizing:border-box}
+html,body{overflow-x:hidden}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.35 -apple-system,system-ui,sans-serif;
+  padding:max(16px,env(safe-area-inset-top)) 16px max(40px,env(safe-area-inset-bottom))}
+.wrap{max-width:760px;margin:0 auto}
+header{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}
+h1{font-size:22px;margin:0}
+#upd{margin-left:auto;color:var(--mut);font-size:13px}
+#upd.warn{color:var(--warn)}
+h2{font-size:15px;font-weight:600;color:var(--mut);margin:22px 0 8px;text-transform:uppercase;letter-spacing:.6px}
+h2 span{opacity:.7;margin-left:4px}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+li{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+li .m{flex:1;min-width:0}
+.t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c{color:var(--mut);font-size:14px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--mut);vertical-align:1px}
+.busy .dot{background:var(--warn)}
+.idle .dot{background:var(--ok)}
+.btn{font:inherit;font-size:15px;font-weight:600;border:0;border-radius:9px;padding:9px 14px;cursor:pointer;white-space:nowrap}
+.close{background:#2b2e34;color:var(--tx)}
+.reopen{background:var(--acc);color:#fff}
+.btn:disabled{opacity:.45;cursor:default}
+.empty{color:var(--mut);font-size:14px;padding:4px 2px}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  background:#2b2e34;color:var(--tx);border-radius:12px;padding:12px 14px;display:none;box-shadow:0 6px 24px #0008;
+  max-width:calc(100% - 32px);z-index:2}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1 id="h"></h1><span id="upd"></span></header>
+<h2 id="h-open"></h2><ul id="open"></ul>
+<h2 id="h-closed"></h2><ul id="closed"></ul>
+</div>
+<div id="toast" role="status"></div>
+<script>
+const CFG=__SP_CONFIG__;
+const S={
+ en:{title:'Sessions',open:'Open',closed:'Closed',close:'Close',reopen:'Reopen',busy:'Working',closing:'Closing…',
+  opening:'Reopening…',nopen:'No terminal session open.',nclosed:'Nothing closed.',active:'active',closedAt:'closed',
+  ago:'ago',now:'now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
+  back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',
+  err:{busy:'It is working now. Try when it stops.',protected:'This session is protected.',not_found:'Session not found.',
+   several_panes:'This tmux session has more than one pane; close it by hand.',already_open:'It is already open.',
+   no_folder:'The folder no longer exists.',did_not_start:'The window opened but the session did not start. Look at the Mac.',
+   job_running:'Another action is running. Wait a moment.'}},
+ pt:{title:'Sessões',open:'Abertas',closed:'Fechadas',close:'Fechar',reopen:'Religar',busy:'Trabalhando',closing:'Fechando…',
+  opening:'Religando…',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
+  ago:'atrás',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
+  back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',
+  err:{busy:'Está trabalhando agora. Tente quando parar.',protected:'Esta sessão é protegida.',not_found:'Sessão não encontrada.',
+   several_panes:'Essa sessão tmux tem mais de um painel; feche à mão.',already_open:'Ela já está aberta.',
+   no_folder:'A pasta não existe mais.',did_not_start:'A janela abriu, mas a sessão não subiu. Olhe no Mac.',
+   job_running:'Outra ação em andamento. Espere um pouco.'}}};
+const L=S[CFG.lang]||S.en;
+document.documentElement.lang=CFG.lang;document.title=L.title;
+const $=id=>document.getElementById(id);
+$('h').textContent=L.title;
+let last=null,lastJob=null,timer=null;
+function ago(t){if(!t)return'';const s=Date.now()/1000-t;if(s<60)return L.now;const m=Math.round(s/60);
+ if(m<60)return m+' '+L.min+' '+L.ago;const h=Math.round(m/60);if(h<48)return h+' '+L.h+' '+L.ago;return Math.round(h/24)+' '+L.d+' '+L.ago}
+function short(p){return (p||'').replace(/^\/Users\/[^/]+/,'~').replace(/^~\/Library\/CloudStorage\/Dropbox\//,'')}
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',5000)}
+function errText(m){m=String(m||'');return L.err[m]||m}
+function item(s,kind,job){
+ const li=document.createElement('li');
+ const m=document.createElement('div');m.className='m';
+ const t=document.createElement('div');t.className='t';
+ const c=document.createElement('div');c.className='c';
+ if(kind==='open'){li.className=s.status;const d=document.createElement('span');d.className='dot';t.append(d)}
+ t.append(document.createTextNode(s.name||short(s.cwd)));
+ c.textContent=short(s.cwd)+' · '+(kind==='open'?L.active+' '+ago(s.last):L.closedAt+' '+ago(s.closed_at));
+ m.append(t,c);li.append(m);
+ const running=job&&job.state==='running';
+ const mine=running&&job.id===s.id;
+ if(!s.protected){
+  const b=document.createElement('button');b.type='button';
+  b.className='btn '+(kind==='open'?'close':'reopen');
+  b.textContent=mine?(kind==='open'?L.closing:L.opening):(kind==='open'&&s.status==='busy'?L.busy:(kind==='open'?L.close:L.reopen));
+  b.disabled=running||(kind==='open'&&s.status!=='idle');
+  b.onclick=()=>act(kind==='open'?'close':'reopen',s.id);
+  li.append(b)}
+ return li}
+function draw(st){
+ const job=st.job;
+ for(const k of ['open','closed']){
+  const ul=$(k);ul.textContent='';
+  const h=$('h-'+k);h.textContent=L[k];const n=document.createElement('span');n.textContent=st[k].length;h.append(n);
+  if(!st[k].length){const p=document.createElement('li');p.className='empty';p.style.background='none';p.style.border='0';
+   p.textContent=k==='open'?L.nopen:L.nclosed;ul.append(p)}
+  for(const s of st[k])ul.append(item(s,k,job))}
+ // a job that just ended: say how it went, once
+ if(job&&job.state!=='running'&&lastJob&&lastJob.state==='running'&&lastJob.id===job.id){
+  if(job.state==='ok'){toast(job.action==='close'?L.freed.replace('{n}',job.result.ram_mb):L.back.replace('{rc}',job.result.rc?L.on:L.off))}
+  else toast(errText(job.msg))}
+ lastJob=job}
+async function load(){
+ try{const r=await fetch('api/state',{cache:'no-store'});if(!r.ok)throw 0;const st=await r.json();last=Date.now();
+  $('upd').className='';$('upd').textContent='';draw(st);
+  schedule(st.job&&st.job.state==='running'?1500:15000)}
+ catch(e){$('upd').className='warn';$('upd').textContent=L.offline;schedule(10000)}}
+function schedule(ms){clearTimeout(timer);timer=setTimeout(load,ms)}
+async function act(a,id){
+ try{const r=await fetch('api/'+a,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
+  body:JSON.stringify({id})});
+  if(!r.ok){const j=await r.json().catch(()=>({}));toast(errText(j.error||r.status))}
+  lastJob={state:'running',id};}
+ catch(e){toast(L.offline)}
+ load()}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+load();
+</script>
+</body>
+</html>
