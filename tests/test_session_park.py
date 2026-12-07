@@ -529,6 +529,71 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(sp.parse_groups('{"may_break": "abc", "news": {"a": 1}}')["may_break"], [])
 
 
+class TestAll(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.root = os.path.join(self.tmp, "Work Projects")
+        self.cfg = sp.load_config(os.path.join(self.tmp, "none.json"))
+        self.cfg.update(claude_dir=os.path.join(self.tmp, "claude"), state_dir=os.path.join(self.tmp, "state"),
+                        all_root=self.root, robot_prompts=["Say only:"], auto_prompts=["resuming:"])
+        self.pdir = os.path.join(self.cfg["claude_dir"], "projects", sp.project_dir_name(self.root + "/app"))
+        os.makedirs(self.pdir)
+
+    def write(self, sid, lines):
+        with open(os.path.join(self.pdir, sid + ".jsonl"), "w") as f:
+            for m in lines:
+                f.write(json.dumps(m) + "\n")
+
+    def user(self, text, **kw):
+        m = {"type": "user", "cwd": self.root + "/app", "entrypoint": "cli", "timestamp": "2026-12-07T10:00:00Z",
+             "message": {"role": "user", "content": text}}
+        m.update(kw)
+        return m
+
+    def test_dir_name(self):
+        self.assertEqual(sp.project_dir_name("/Users/a/My.Projects"), "-Users-a-My-Projects")
+
+    def test_index_query_robots_and_titles(self):
+        self.write(SID, [self.user("resuming: from summary"), self.user("fix the login page"),
+                         {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}},
+                         self.user("<local-command-caveat>x"), self.user("meta", isMeta=True),
+                         {"type": "assistant", "timestamp": "2026-12-07T11:00:00Z"}])
+        self.write(SID2, [self.user("run the pipeline", entrypoint="sdk-cli")])
+        self.write("cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee", [self.user("Say only: ok")])
+        self.write("dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee", [self.user("from the app", turnOrigin="sdk")])
+        self.write("eeeeeeee-bbbb-cccc-dddd-eeeeeeeeeeee", [self.user("named"), {"type": "custom-title", "customTitle": "My title"}])
+        idx = sp.AllIndex(self.cfg)
+        idx.refresh()
+        d = idx.query()
+        self.assertEqual(d["total"], 2)
+        self.assertEqual(d["hidden_robots"], 3)
+        byid = {i["id"]: i for i in d["items"]}
+        self.assertEqual(byid[SID]["title"], "fix the login page")      # auto prompt skipped
+        self.assertEqual(byid[SID]["prompts"], 2)
+        self.assertEqual(byid[SID]["folder"], "app")
+        self.assertEqual(byid["eeeeeeee-bbbb-cccc-dddd-eeeeeeeeeeee"]["title"], "My title")
+        reasons = sorted(i["robot"] for i in idx.query(robots=True)["items"] if i["robot"])
+        self.assertEqual(reasons, ["headless (sdk-cli)", "no prompt typed", "robot prompt"])
+        self.assertEqual(idx.query(q="LOGIN")["total"], 1)
+        self.assertEqual(idx.query(folder="other")["total"], 0)
+        self.assertEqual(len(idx.query(limit=1)["items"]), 1)
+        # saved and reloaded; an appended prompt is counted without reading the file again from the top
+        idx2 = sp.AllIndex(self.cfg)
+        self.assertEqual(len(idx2.rows), 5)
+        with open(os.path.join(self.pdir, SID + ".jsonl"), "a") as f:
+            f.write(json.dumps(self.user("one more")) + "\n")
+        idx2.refresh()
+        self.assertEqual({i["id"]: i for i in idx2.query()["items"]}[SID]["prompts"], 3)
+
+    def test_open_and_running_marks(self):
+        self.write(SID, [self.user("hello")])
+        idx = sp.AllIndex(self.cfg)
+        idx.refresh()
+        it = idx.query(open_ids={SID: "https://claude.ai/code/session_abcdefgh12"}, running={SID})["items"][0]
+        self.assertTrue(it["open"] and it["running"])
+        self.assertTrue(it["rc_url"].endswith("session_abcdefgh12"))
+
+
 class TestPackaging(unittest.TestCase):
     def test_versions_match(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

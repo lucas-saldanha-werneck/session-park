@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - 2026-12-07
+
+- New **All** tab: every conversation under `all_root` with title, folder, last activity and prompts typed; search,
+  folder filter, endless scroll; tap to resume in a new terminal window (refused when it already runs anywhere), open
+  ones link to Remote Control. Robots hidden by default (headless/SDK runs, subagents, no prompt typed,
+  `robot_prompts`). Cached index in the state folder, read incrementally.
+- The new-window AppleScript gets 60 s (iTerm answered in 22 s on a loaded Mac and Reopen failed at 20 s).
+
 ## 0.3.0 - 2026-12-07
 
 - Bottom buttons: **Close all** (asks when some sessions are working: all anyway, only the idle ones, or cancel;
