@@ -159,6 +159,15 @@ class TestClose(Base):
         self.assertFalse([c for c in self.mac.calls if c[0] in ("kill",) or c[:2] == ("tmux", "kill-session")])
         self.assertEqual(sp.load_closed(self.cfg), [])
 
+    def test_iterm_not_answering_stops_before_anything(self):
+        real = self.mac.osa
+        self.mac.osa = lambda script, timeout=20: cp("", 1, "AppleEvent timed out (-1712)") if "tty of s is" in script else real(script)
+        with self.assertRaises(sp.Refused) as e:
+            sp.close_session(self.cfg, self.mac, SID)
+        self.assertEqual(str(e.exception), "iterm_no_answer")
+        self.assertFalse([c for c in self.mac.calls if c[0] == "kill" or c[:2] == ("tmux", "kill-session")])
+        self.assertEqual(sp.load_closed(self.cfg), [])
+
     def test_protected_is_refused(self):
         self.cfg["protect"] = ["Proj"]
         with self.assertRaises(sp.Refused):

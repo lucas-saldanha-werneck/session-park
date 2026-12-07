@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 - 2026-12-07
+
+- Close stops before touching anything when iTerm does not answer (for example the first "python3 wants to
+  control iTerm" prompt is still on screen). Before, it went on, lost the window position and left an empty window.
+
 ## 0.1.0 - 2026-12-07
 
 - First version: page and command to close idle Claude Code terminal sessions (tmux in iTerm2) and reopen them

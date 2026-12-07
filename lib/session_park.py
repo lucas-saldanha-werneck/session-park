@@ -12,7 +12,7 @@ import json, os, re, secrets, shlex, signal, subprocess, sys, threading, time
 
 HOME = os.path.expanduser("~")
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 DEFAULTS = {
     "port": 4392,
@@ -298,8 +298,12 @@ def parse_bounds(text):
 
 def window_of_tty(mac, tty):
     r = mac.osa(FIND_TTY_OSA.format(tty=as_str(tty)))
+    if r.returncode != 0:
+        # iTerm did not answer (a permission prompt waiting on screen, or iTerm busy). Stop here: going on would
+        # lose the window position and leave an empty window behind.
+        raise Refused("iterm_no_answer")
     parts = r.stdout.strip().split("|")
-    if r.returncode != 0 or len(parts) != 4:
+    if len(parts) != 4:
         return None
     return {"window": parts[0], "bounds": parse_bounds(parts[1]), "tabs": int(parts[2]), "panes": int(parts[3])}
 
