@@ -7,7 +7,7 @@ Close the Claude Code sessions you are not using, so they stop holding memory an
 exactly where they were. Made for a small Mac (8 GB) that runs many Claude Code sessions in iTerm2 + tmux, and for
 doing it from the phone.
 
-A page with the Mac's load on top and the session lists below:
+A page with the session lists on top and the Mac's load below them:
 
 - **Mac**: CPU use, memory pressure and swap, with charts for the last 1 h / 24 h / 7 d, and the apps using most
   memory and CPU right now (all processes of one app summed, so `claude` shows what the sessions cost). Shown only
@@ -15,6 +15,9 @@ A page with the Mac's load on top and the session lists below:
   log of the mac-remote plugin (0.6.0 or later) exists.
 - **Suggested to close**: open sessions that are idle (not working) for N minutes or more (default 10; the gear
   icon changes it and saves it in the config file). Busy and protected sessions are never suggested.
+  **Close suggested** closes them all after a confirmation that lists them; one that started working since it was
+  listed is flagged, and closing it marks it so it gets the resume message when reopened (or pick "only the idle
+  ones").
 - **Open**: every interactive Claude Code session running inside tmux. **Close** saves the window position and the
   conversation id, ends that Claude cleanly, kills only that tmux session and closes only that iTerm window.
 - Tapping an open session opens it in the Claude app (a plain link to its Remote Control page,

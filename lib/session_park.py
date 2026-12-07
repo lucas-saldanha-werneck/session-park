@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 DEFAULTS = {
     "port": 4392,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 - 2026-12-07
+
+- Order: Suggested to close, Open, Closed and the bottom buttons first; the Mac dashboard below them.
+- "Close suggested" button next to the Suggested title: always asks first, listing the sessions; one working right
+  now is flagged with a warning (closing it records was_busy, so it gets the resume message when reopened), with
+  "only the idle ones" as an option.
+- iPhone: the settings field was 15px, so Safari zoomed in on focus and stayed zoomed. Fields are 16px now; pinch zoom
+  stays allowed.
+
 ## 0.4.0 - 2026-12-07
 
 - New **All** tab: every conversation under `all_root` with title, folder, last activity and prompts typed; search,

@@ -594,6 +594,22 @@ class TestAll(unittest.TestCase):
         self.assertTrue(it["rc_url"].endswith("session_abcdefgh12"))
 
 
+class TestPage(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(os.path.dirname(sp.__file__), "page.html"), encoding="utf-8") as f:
+            self.html = f.read()
+
+    def test_order_lists_first_dashboard_last(self):
+        pos = [self.html.index(x) for x in ('id="suggest"', 'id="open"', 'id="closed"', 'id="bulk"', '<section id="mac"')]
+        self.assertEqual(pos, sorted(pos))
+
+    def test_text_fields_do_not_trigger_ios_zoom(self):
+        # iOS Safari zooms in on focus when a field's font is under 16px, and does not zoom back
+        self.assertIn("#sets input{font:inherit;font-size:16px", self.html)
+        self.assertNotIn("maximum-scale", self.html)
+        self.assertNotIn("user-scalable", self.html)
+
+
 class TestPackaging(unittest.TestCase):
     def test_versions_match(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

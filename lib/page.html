@@ -21,8 +21,15 @@ h1{font-size:22px;margin:0}
 #gear svg{width:22px;height:22px}
 #sets{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0 4px}
 #sets label{display:flex;align-items:center;gap:10px;font-size:15px;flex-wrap:wrap}
-#sets input{font:inherit;width:76px;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx)}
+#sets input{font:inherit;font-size:16px;width:76px;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx)}
 #sets .row{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
+.sh{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.sh h2{min-width:0}
+.sh .btn{font-size:14px;padding:7px 12px;margin-bottom:6px;flex:none}
+.sl{list-style:none;margin:10px 0 0;padding:0}
+.sl li{padding:8px 0;border-top:1px solid var(--line)}
+.sl li:first-child{border-top:0}
+.sl .w{color:var(--warn);font-size:14px;margin-top:3px}
 #upd.warn{color:var(--warn)}
 h2{font-size:15px;font-weight:600;color:var(--mut);margin:22px 0 8px;text-transform:uppercase;letter-spacing:.6px}
 h2 span{opacity:.7;margin-left:4px}
@@ -117,7 +124,12 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 <form id="sets" hidden><label><span id="s-lbl"></span><input id="s-min" type="number" min="1" max="1440" step="1" inputmode="numeric"><span id="s-unit"></span></label>
 <div class="row"><button type="button" class="btn close" id="s-cancel"></button><button type="submit" class="btn reopen" id="s-save"></button></div></form>
 <div id="v-main">
-<section id="mac" hidden>
+<div class="sh"><h2 id="h-suggest"></h2><button type="button" class="btn close" id="b-sug" hidden></button></div><ul id="suggest"></ul>
+<h2 id="h-open"></h2><ul id="open"></ul>
+<h2 id="h-closed"></h2><ul id="closed"></ul>
+<div id="bulk"><button type="button" class="btn" id="b-closeall"></button><button type="button" class="btn" id="b-reopenall"></button>
+<button type="button" class="btn" id="b-update" hidden></button><div id="bulk-st" role="status"></div><button type="button" class="btn close" id="b-stop" hidden></button></div>
+<section id="mac" hidden style="margin-top:26px">
 <div class="mh"><h2 id="h-mac">Mac</h2><span id="mt"></span>
  <div class="seg" role="group" id="rng"><button data-r="1h">1 h</button><button data-r="24h">24 h</button><button data-r="7d">7 d</button></div></div>
 <div class="tiles">
@@ -132,11 +144,6 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 <div id="apps"></div>
 <div class="foot" id="foot"></div>
 </section>
-<h2 id="h-suggest"></h2><ul id="suggest"></ul>
-<h2 id="h-open"></h2><ul id="open"></ul>
-<h2 id="h-closed"></h2><ul id="closed"></ul>
-<div id="bulk"><button type="button" class="btn" id="b-closeall"></button><button type="button" class="btn" id="b-reopenall"></button>
-<button type="button" class="btn" id="b-update" hidden></button><div id="bulk-st" role="status"></div><button type="button" class="btn close" id="b-stop" hidden></button></div>
 </div>
 <div id="v-all" hidden>
 <div class="af"><input type="search" id="a-q" autocomplete="off"><label><input type="checkbox" id="a-rob"><span id="a-robl"></span></label>
@@ -156,7 +163,9 @@ const S={
   idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',tabMain:'Sessions',tabAll:'All',search:'Search title, folder or first prompt',allFolders:'All folders',
   rootFolder:'(top folder)',showRobots:'show robots',nAll:'{n} conversations',nHidden:'{n} robots hidden',indexing:'indexing {d}/{t}',
   openQ:'Open "{x}" in a new terminal window?',openBtn:'Open',isOpen:'open',isRunning:'running elsewhere',prompts:'{n} prompts',
-  stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',closeAll:'Close all',reopenAll:'Reopen closed',update:'Check and update Claude Code',cancel2:'Cancel',
+  stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',closeSug:'Close suggested',closeSugQ:'Close these {n}?',working:'working',
+  workingW:'Working right now: closing stops it. When reopened it gets the resume message and carries on.',
+  closeN:'Close {n}',onlyIdleN:'Only the idle ones ({n})',closeAll:'Close all',reopenAll:'Reopen closed',update:'Check and update Claude Code',cancel2:'Cancel',
   closeAllQ:'Close {n} sessions? Each one is saved first and can be reopened.',nothing:'Nothing to do.',
   runningQ:'{x} is working now. Stop it anyway?',runningQn:'These are working now: {x}. Stop them anyway?',
   allAnyway:'Close all anyway',onlyIdle:'Only the idle ones',stopAnyway:'Stop and close',
@@ -181,7 +190,9 @@ const S={
   idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',tabMain:'Sessões',tabAll:'Todas',search:'Buscar título, pasta ou 1º prompt',allFolders:'Todas as pastas',
   rootFolder:'(pasta raiz)',showRobots:'mostrar robôs',nAll:'{n} conversas',nHidden:'{n} robôs escondidos',indexing:'indexando {d}/{t}',
   openQ:'Abrir "{x}" num terminal novo?',openBtn:'Abrir',isOpen:'aberta',isRunning:'rodando em outro lugar',prompts:'{n} prompts',
-  stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',update:'Check and Update CC',cancel2:'Cancelar',
+  stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',closeSug:'Fechar sugeridas',closeSugQ:'Fechar estas {n}?',working:'trabalhando',
+  workingW:'Está trabalhando agora: fechar interrompe. Ao religar, recebe a mensagem de retomada e continua.',
+  closeN:'Fechar {n}',onlyIdleN:'Só as paradas ({n})',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',update:'Check and Update CC',cancel2:'Cancelar',
   closeAllQ:'Fechar {n} sessões? Cada uma é salva antes e pode ser religada.',nothing:'Nada a fazer.',
   runningQ:'{x} está rodando. Parar mesmo assim?',runningQn:'Estão rodando: {x}. Parar mesmo assim?',
   allAnyway:'Fechar todas mesmo assim',onlyIdle:'Só as paradas',stopAnyway:'Parar e fechar',
@@ -203,16 +214,16 @@ const L=S[CFG.lang]||S.en;L.err.check_again=L.check_again||'check_again';
 document.documentElement.lang=CFG.lang;document.title=L.title;
 const $=id=>document.getElementById(id);
 $('h').textContent=L.title;
-let last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[];
+let SUG=[],last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[];
 $('gear').setAttribute('aria-label',L.settings);$('gear').title=L.settings;
 $('s-lbl').textContent=L.sLbl;$('s-unit').textContent=L.sUnit;$('s-save').textContent=L.save;$('s-cancel').textContent=L.cancel;
 $('gear').onclick=()=>{const f=$('sets');f.hidden=!f.hidden;if(!f.hidden){$('s-min').value=SET.suggest_idle_min;$('s-min').focus()}};
-$('s-cancel').onclick=()=>{$('sets').hidden=true};
+$('s-cancel').onclick=()=>{$('s-min').blur();$('sets').hidden=true};
 $('sets').onsubmit=async e=>{e.preventDefault();const v=Number($('s-min').value);
  try{const r=await fetch('api/settings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
   body:JSON.stringify({suggest_idle_min:v})});const j=await r.json().catch(()=>({}));
   if(!r.ok){toast(errText(j.error||r.status));return}
-  SET=j.settings;$('sets').hidden=true;toast(L.saved);load()}
+  SET=j.settings;$('s-min').blur();$('sets').hidden=true;toast(L.saved);load()}
  catch(err){toast(L.offline)}};
 function ago(t){if(!t)return'';const s=Date.now()/1000-t;if(s<60)return L.now;const m=Math.round(s/60);
  const x=m<60?m+' '+L.min:(m<2880?Math.round(m/60)+' '+L.h:Math.round(m/1440)+' '+L.d);return L.ago.replace('{t}',x)}
@@ -253,6 +264,8 @@ function item(s,kind,job){
 function draw(st){
  const job=st.job;
  SET=st.settings||SET;
+ SUG=(st.suggest||[]).map(x=>x.id);
+ $('b-sug').hidden=!SUG.length;$('b-sug').disabled=!!(job&&job.state==='running');
  for(const k of ['suggest','open','closed']){
   st[k]=st[k]||[];
   const ul=$(k);ul.textContent='';
@@ -310,6 +323,24 @@ async function post(path,body){const r=await fetch(path,{method:'POST',headers:{
  body:JSON.stringify(body||{})});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j}
 async function bulk(path,body){try{await post(path,body||{});lastJob={state:'running',id:''}}catch(e){toast(errText(e.message))}load()}
 $('b-stop').textContent=L.stop;$('b-stop').onclick=async()=>{try{await post('api/cancel')}catch(e){}load()};
+$('b-sug').textContent=L.closeSug;
+$('b-sug').onclick=async()=>{
+ // always confirm; look again now, so a session that started working since the list was drawn is flagged
+ let st;try{st=await (await fetch('api/state',{cache:'no-store'})).json()}catch(e){toast(L.offline);return}
+ const now=new Map((st.open||[]).map(x=>[x.id,x]));
+ const list=SUG.map(id=>now.get(id)).filter(x=>x&&!x.protected);
+ if(!list.length){toast(L.nothing);load();return}
+ const busy=list.filter(x=>x.status!=='idle'),ids=list.map(x=>x.id);
+ const ul=document.createElement('ul');ul.className='sl';
+ for(const x of list){const li=document.createElement('li');const t=document.createElement('b');t.textContent=x.name;li.append(t);
+  if(x.status!=='idle'){const bd=document.createElement('span');bd.className='badge';bd.textContent=L.working;t.append(bd);
+   const w=document.createElement('div');w.className='w';w.textContent=L.workingW;li.append(w)}
+  ul.append(li)}
+ const btns=[{t:L.cancel2},{t:L.closeN.replace('{n}',list.length),c:'reopen',
+  f:()=>bulk('api/close_all',{mode:'all',ids,busy_ids:busy.map(x=>x.id)})}];
+ if(busy.length&&busy.length<list.length)btns.splice(1,0,{t:L.onlyIdleN.replace('{n}',list.length-busy.length),
+  f:()=>bulk('api/close_all',{mode:'idle',ids})});
+ modal(L.closeSug,[para(L.closeSugQ.replace('{n}',list.length)),ul],btns)};
 $('b-closeall').textContent=L.closeAll;$('b-reopenall').textContent=L.reopenAll;$('b-update').textContent=L.update;
 $('b-closeall').onclick=async()=>{
  let c;try{c=await post('api/close_all',{mode:'check'})}catch(e){toast(errText(e.message));return}
