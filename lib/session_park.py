@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 
 DEFAULTS = {
     "port": 4392,
@@ -401,7 +401,9 @@ def open_sessions(cfg, mac):
         done = s.pop("turn_done", None)
         # Its own turn is over: idle, or "agent" while a subagent or background command still runs. A "busy" set
         # before the turn ended is stale (Claude Code can leave it while background work runs, lavish poll included).
-        if s["status"] == "idle" or (s["status"] == "busy" and done and done >= s["status_at"]):
+        # "shell" is Claude Code's own word for "turn over, a background shell still runs": the background check
+        # decides, so a session whose only shells are ignored listeners (lavish-axi poll) shows idle.
+        if s["status"] in ("idle", "shell") or (s["status"] == "busy" and done and done >= s["status_at"]):
             s["status"] = "agent" if s["bg"] else "idle"
     return out
 

@@ -679,6 +679,16 @@ class TestBackground(Base):
         sp.BG_CACHE.update(key=None)
         self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "idle")   # only lavish left: ignored
 
+    def test_shell_status_follows_the_background_check(self):
+        self.write_session(200, SID, "shell", "t1:@1.%1")      # Claude Code: turn over, a background shell runs
+        self.mac.procs = lambda: {200: (1, 1, "claude"), 310: (200, 1, "/bin/zsh -c eval 'npx -y lavish-axi poll x'"),
+                                  311: (310, 1, "node /x/lavish-axi poll x"), 320: (200, 1, "/bin/zsh -c eval 'sleep 99'")}
+        self.mac.writes = {"/tmp/k/s/tasks/blav.output": {310, 311}}
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "idle")    # only an ignored listener
+        self.mac.writes["/tmp/k/s/tasks/bslp.output"] = {320}
+        sp.BG_CACHE.update(key=None)
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "agent")   # a real command runs
+
     def turn(self, pending=None, ts="2023-11-14T22:20:00Z"):
         os.makedirs(os.path.join(self.cfg["claude_dir"], "projects", "p"), exist_ok=True)
         m = {"type": "system", "subtype": "turn_duration", "timestamp": ts}
