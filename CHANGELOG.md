@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 - 2026-12-07
+
+- All tab grouped by folder: one row per folder (most recent first) with how many conversations and the last
+  activity. Tapping the row opens the folder's newest conversation; the chevron lists the older ones, 20 at a time,
+  newest first. Search filters the conversations and keeps them under their folder (a search that hits 5 folders or
+  fewer opens them). The folder drop-down is gone. `GET /api/all?group=1`; `folder=` (empty) now means the top folder.
+
 ## 0.4.1 - 2026-12-07
 
 - Order: Suggested to close, Open, Closed and the bottom buttons first; the Mac dashboard below them.

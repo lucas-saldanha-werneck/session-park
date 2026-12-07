@@ -576,6 +576,10 @@ class TestAll(unittest.TestCase):
         self.assertEqual(reasons, ["headless (sdk-cli)", "no prompt typed", "robot prompt"])
         self.assertEqual(idx.query(q="LOGIN")["total"], 1)
         self.assertEqual(idx.query(folder="other")["total"], 0)
+        self.assertEqual(idx.query(folder="")["total"], 0)          # "" is the top folder, not "any folder"
+        g = idx.groups()
+        self.assertEqual([(x["folder"], x["count"]) for x in g["groups"]], [("app", 2)])
+        self.assertEqual(g["groups"][0]["newest"]["id"], SID)
         self.assertEqual(len(idx.query(limit=1)["items"]), 1)
         # saved and reloaded; an appended prompt is counted without reading the file again from the top
         idx2 = sp.AllIndex(self.cfg)
