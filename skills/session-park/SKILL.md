@@ -1,7 +1,7 @@
 ---
 name: session-park
 description: Close idle Claude Code terminal sessions and reopen them later in the same window, with the same conversation and Remote Control. Use when the user says "close the idle sessions", "free memory on the Mac", "which sessions can I close?", "park this session", "reopen the session I closed", "session-park", or asks for the sessions page, its link or its CPU/memory charts.
-version: "0.6.1"
+version: "0.7.0"
 metadata:
   author: Lucas Saldanha Werneck
   tags: [sessions, memory, tmux, iterm2, macos]
@@ -22,7 +22,7 @@ The command is `session-park` (after the install in the README) or `python3 "${C
 | Close one | `session-park close <id>` |
 | Reopen one | `session-park reopen <id>` |
 | Drop a closed one from the list | `session-park forget <id>` |
-| Close or reopen everything | the page's Close all / Reopen closed buttons (ask the user first) |
+| Close or reopen everything | the page's Close all / Reopen closed buttons (ask the user first); Reopen closed only brings back what the last Close all closed |
 | Run the page at login | `session-park install` (LaunchAgent `com.session-park.server`) |
 
 ## Rules

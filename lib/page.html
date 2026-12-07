@@ -176,11 +176,11 @@ const S={
   stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',agentQ:'{x} has an agent working. Stop it anyway?',agentBusy:'Agent working',agentBusyS:'agent working',bgAgent:'agent',bgCmd:'command',bgAgents:'agents',bgCmds:'commands',
   ignL:'Background commands that do not count as working (one per line, part of the command):',closeSug:'Close suggested',closeSugQ:'Close these {n}?',working:'working',
   workingW:'Working right now: closing stops it. When reopened it gets the resume message and carries on.',
-  closeN:'Close {n}',onlyIdleN:'Only the idle ones ({n})',closeAll:'Close all',reopenAll:'Reopen closed',update:'Check and update Claude Code',cancel2:'Cancel',
+  closeN:'Close {n}',onlyIdleN:'Only the idle ones ({n})',closeAll:'Close all',reopenAll:'Reopen closed',reopenAllN:'Reopen closed ({n})',noBatch:'Nothing was closed with Close all.',update:'Check and update Claude Code',cancel2:'Cancel',
   closeAllQ:'Close {n} sessions? Each one is saved first and can be reopened.',nothing:'Nothing to do.',
   runningQ:'{x} is working now. Stop it anyway?',runningQn:'These are working now: {x}. Stop them anyway?',
   allAnyway:'Close all anyway',onlyIdle:'Only the idle ones',stopAnyway:'Stop and close',
-  reopenAllQ:'Reopen {n} closed sessions, one by one?',wasBusy:'was working',
+  reopenAllQ:'Reopen the {n} sessions the last Close all closed, one by one?',wasBusy:'was working',
   closedN:'Closed {n}. About {m} MB freed.',reopenedN:'Reopened {n}.',failedN:'Failed: {x}.',
   checking:'Reading the changelog…',classifying:'Sorting the changes…',installed:'Installed',latest:'Latest',
   upToDate:'Already on the latest version.',g1:'May break here',g2:'Improves things for us',g3:'Other news worth knowing',
@@ -204,11 +204,11 @@ const S={
   stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',agentQ:'{x} tem agente trabalhando. Parar mesmo assim?',agentBusy:'Agente trabalhando',agentBusyS:'agente trabalhando',bgAgent:'agente',bgCmd:'comando',bgAgents:'agentes',bgCmds:'comandos',
   ignL:'Comandos em segundo plano que não contam como trabalho (um por linha, trecho do comando):',closeSug:'Fechar sugeridas',closeSugQ:'Fechar estas {n}?',working:'trabalhando',
   workingW:'Está trabalhando agora: fechar interrompe. Ao religar, recebe a mensagem de retomada e continua.',
-  closeN:'Fechar {n}',onlyIdleN:'Só as paradas ({n})',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',update:'Check and Update CC',cancel2:'Cancelar',
+  closeN:'Fechar {n}',onlyIdleN:'Só as paradas ({n})',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',reopenAllN:'Re-abrir fechados ({n})',noBatch:'Nada foi fechado com Fechar tudo.',update:'Check and Update CC',cancel2:'Cancelar',
   closeAllQ:'Fechar {n} sessões? Cada uma é salva antes e pode ser religada.',nothing:'Nada a fazer.',
   runningQ:'{x} está rodando. Parar mesmo assim?',runningQn:'Estão rodando: {x}. Parar mesmo assim?',
   allAnyway:'Fechar todas mesmo assim',onlyIdle:'Só as paradas',stopAnyway:'Parar e fechar',
-  reopenAllQ:'Religar {n} sessões fechadas, uma por vez?',wasBusy:'estava rodando',
+  reopenAllQ:'Religar as {n} sessões que o último Fechar tudo fechou, uma por vez?',wasBusy:'estava rodando',
   closedN:'{n} fechadas. Cerca de {m} MB liberados.',reopenedN:'{n} religadas.',failedN:'Falharam: {x}.',
   checking:'Lendo o changelog…',classifying:'Separando as mudanças…',installed:'Instalada',latest:'Mais nova',
   upToDate:'Já está na versão mais nova.',g1:'Pode quebrar aqui',g2:'Melhora coisas que usamos',g3:'Outras novidades',
@@ -226,7 +226,7 @@ const L=S[CFG.lang]||S.en;L.err.check_again=L.check_again||'check_again';
 document.documentElement.lang=CFG.lang;document.title=L.title;
 const $=id=>document.getElementById(id);
 $('h').textContent=L.title;
-let SUG=[],last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[];
+let SUG=[],last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[],BATCH=0;
 $('gear').setAttribute('aria-label',L.settings);$('gear').title=L.settings;
 $('s-lbl').textContent=L.sLbl;$('s-unit').textContent=L.sUnit;$('s-save').textContent=L.save;$('s-cancel').textContent=L.cancel;
 $('s-ign-l').textContent=L.ignL;
@@ -298,12 +298,14 @@ function draw(st){
  const bulkOn=!!(job&&job.state==='running'&&(job.action==='close_all'||job.action==='reopen_all'));
  $('bulk-st').textContent=bulkOn?(job.step||'…'):'';$('b-stop').hidden=!bulkOn||!!job.cancel;
  $('b-closeall').disabled=$('b-reopenall').disabled=!!(job&&job.state==='running');
- OPEN=st.open;CLOSED=st.closed;
+ OPEN=st.open;CLOSED=st.closed;BATCH=st.last_batch||0;
+ $('b-reopenall').textContent=BATCH?L.reopenAllN.replace('{n}',BATCH):L.reopenAll;
+ if(!BATCH)$('b-reopenall').disabled=true;
  lastJob=job}
 function bulkText(job){const r=job.result||{};
  const f=(r.failed||[]).length?' '+L.failedN.replace('{x}',r.failed.map(x=>x.name+' ('+errText(x.error)+')').join(', ')):'';
  if(job.action==='close_all')return L.closedN.replace('{n}',r.closed.length).replace('{m}',r.ram_mb)+f;
- if(job.action==='reopen_all')return L.reopenedN.replace('{n}',r.reopened.length)+f;
+ if(job.action==='reopen_all')return !r.reopened.length&&!(r.failed||[]).length?L.noBatch:L.reopenedN.replace('{n}',r.reopened.length)+f;
  return ''}
 async function load(){
  try{const r=await fetch('api/state',{cache:'no-store'});if(!r.ok)throw 0;const st=await r.json();last=Date.now();
@@ -379,8 +381,8 @@ $('b-closeall').onclick=async()=>{
    ul.append(li)}
   modal(L.closeAll,[para(c.busy.length===1?L.runningQ.replace('{x}',names):L.runningQn.replace('{x}',names)),ul],btns)}
  else modal(L.closeAll,[para(L.closeAllQ.replace('{n}',c.count))],[{t:L.cancel2},{t:L.closeAll,c:'reopen',f:()=>bulk('api/close_all',{mode:'all',ids:c.ids})}])};
-$('b-reopenall').onclick=()=>{if(!CLOSED.length){toast(L.nothing);return}
- modal(L.reopenAll,[para(L.reopenAllQ.replace('{n}',CLOSED.length))],[{t:L.cancel2},{t:L.reopenAll,c:'reopen',f:()=>bulk('api/reopen_all')}])};
+$('b-reopenall').onclick=()=>{if(!BATCH){toast(L.noBatch);return}
+ modal(L.reopenAll,[para(L.reopenAllQ.replace('{n}',BATCH))],[{t:L.cancel2},{t:L.reopenAll,c:'reopen',f:()=>bulk('api/reopen_all')}])};
 // update: check -> four groups -> confirm -> streamed log
 let UPOLL=false,UGEN=0,UTARGET='';
 fetch('api/update',{cache:'no-store'}).then(r=>r.json()).then(u=>{$('b-update').hidden=!u.available}).catch(()=>{});

@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -715,7 +715,7 @@ class Refused(Exception):
     pass
 
 
-def close_session(cfg, mac, sid, progress=lambda m: None, force=False):
+def close_session(cfg, mac, sid, progress=lambda m: None, force=False, batch=None):
     """force: close it even while it works; the entry then has was_busy, and Reopen types resume_message."""
     sessions = {s["id"]: s for s in open_sessions(cfg, mac)}
     s = sessions.get(sid)
@@ -745,6 +745,8 @@ def close_session(cfg, mac, sid, progress=lambda m: None, force=False):
             break
     entry = {"id": sid, "name": s["name"], "cwd": s["cwd"], "tmux": s["tmux"], "rc": s["rc"],
              "bounds": win["bounds"] if win else None, "closed_at": mac.now(), "last": s["last"], "ram_mb": ram}
+    if batch is not None:   # set only by Close all: "Reopen closed" brings back just the newest batch
+        entry["batch"] = batch
     if s["status"] != "idle":
         entry["was_busy"], entry["was_busy_at"] = True, mac.now()
     items = [x for x in load_closed(cfg) if x["id"] != sid] + [entry]
@@ -888,12 +890,13 @@ def close_all(cfg, mac, mode, ids, busy_ids=(), progress=lambda m: None):
     todo = [s for s in open_sessions(cfg, mac) if s["id"] in ids and not s["protected"]
             and (mode == "all" or s["status"] == "idle")]
     done, failed = [], []
+    batch = mac.now()
     for i, s in enumerate(todo, 1):
         if progress(f"{i}/{len(todo)} {s['name']}"):
             failed += [{"id": x["id"], "name": x["name"], "error": "stopped"} for x in todo[i - 1:]]
             break
         try:
-            r = close_session(cfg, mac, s["id"], force=(mode == "all" and s["id"] in busy_ids))
+            r = close_session(cfg, mac, s["id"], force=(mode == "all" and s["id"] in busy_ids), batch=batch)
             done.append({"id": s["id"], "name": s["name"], "ram_mb": r["ram_mb"], "was_busy": r["was_busy"]})
         except Exception as e:  # noqa: BLE001 - one failure must not skip the rest
             failed.append({"id": s["id"], "name": s["name"], "error": str(e) if isinstance(e, Refused) else f"{type(e).__name__}: {e}"[:200]})
@@ -903,9 +906,18 @@ def close_all(cfg, mac, mode, ids, busy_ids=(), progress=lambda m: None):
     return {"closed": done, "failed": failed, "ram_mb": sum(d["ram_mb"] or 0 for d in done)}
 
 
+def last_batch(closed):
+    """The closed entries stamped by the most recent Close all run (newest batch present); none without a batch."""
+    batches = [c["batch"] for c in closed if c.get("batch") is not None]
+    return [c for c in closed if c.get("batch") == max(batches)] if batches else []
+
+
 def reopen_all(cfg, mac, progress=lambda m: None):
-    """Reopen every closed session, oldest close first; a failure is reported and the next one goes on."""
-    todo = sorted(load_closed(cfg), key=lambda x: x.get("closed_at", 0))
+    """Reopen the sessions the most recent Close all closed, oldest close first; a failure is reported and the next
+    one goes on. Sessions closed one by one, or by an older Close all, stay closed."""
+    todo = sorted(last_batch(load_closed(cfg)), key=lambda x: x.get("closed_at", 0))
+    if not todo:
+        return {"reopened": [], "failed": [], "message": "nothing_from_close_all"}
     done, failed = [], []
     for i, e in enumerate(todo, 1):
         name = e.get("name") or os.path.basename(e.get("cwd") or "")
@@ -957,7 +969,8 @@ def state(cfg, mac):
     suggest.sort(key=lambda s: -s["idle_s"])
     return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": suggest,
             "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected", "bg")} for s in opened],
-            "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy")} for c in closed]}
+            "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy", "batch")} for c in closed],
+            "last_batch": len(last_batch(closed))}
 
 
 # ---------- Mac load (CPU, memory, swap) ----------
