@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -39,6 +39,17 @@ DEFAULTS = {
     "load_log": "",
     # "Suggested to close": open sessions idle (not working) for at least this many minutes. Set from the page.
     "suggest_idle_min": 10,
+    # Typed into a session that was closed while working, once it is back and ready ("" = nothing).
+    "resume_message": "continue",
+    # "Check and update Claude Code" button. update_check: the update-check plugin's script ("" = newest one in the
+    # plugin cache). update_cmd: the command that updates Claude Code ("" hides the button). classify_cmd: a
+    # `claude`-like command run with -p to sort the changelog into four groups ("" = show the raw report).
+    "update_check": "",
+    "update_cmd": "",
+    "update_force_args": [],
+    "update_dry_args": [],
+    "update_dry_run": False,
+    "classify_cmd": "claude",
 }
 
 # Settings the page may change (written back to the config file): key -> (min, max)
@@ -252,6 +263,40 @@ def prompt_is_empty(screen):
     raise Refused("no_prompt")
 
 
+def type_line(mac, s, text):
+    """Type one line + Enter into an open session's own pane, after checking that the pane is still this
+    session's, runs this Claude, is not in copy mode and shows an empty input box."""
+    if not s.get("pane"):
+        raise Refused("not_found")
+    info = mac.tmux("display-message", "-p", "-t", s["pane"], "#{session_name}|#{pane_pid}|#{pane_in_mode}").stdout.strip().split("|")
+    if len(info) != 3 or info[0] != s["tmux"] or not info[1].isdigit() or s["pid"] not in tree(mac.procs(), int(info[1])):
+        raise Refused("not_found")
+    if info[2] != "0":
+        raise Refused("no_prompt")
+    prompt_is_empty(mac.tmux("capture-pane", "-p", "-t", s["pane"]).stdout)
+    r = mac.tmux("send-keys", "-t", s["pane"], "-l", "--", text)
+    if r.returncode != 0:
+        raise Refused("not_found")
+    mac.sleep(0.3)
+    mac.tmux("send-keys", "-t", s["pane"], "Enter")
+
+
+def resume_when_ready(cfg, mac, sid, text, wait_s=90):
+    """After a reopen: wait until the session is idle with an empty input box, then type `text`. True if sent."""
+    for _ in range(int(wait_s)):
+        s = next((x for x in open_sessions(cfg, mac) if x["id"] == sid), None)
+        if s and s["status"] == "idle":
+            try:
+                type_line(mac, s, text)
+                log(cfg, f"resume {sid[:8]}: typed {text!r}")
+                return True
+            except Refused:
+                pass
+        mac.sleep(1)
+    log(cfg, f"resume {sid[:8]}: not ready in {wait_s}s, {text!r} not typed")
+    return False
+
+
 def rename_session(cfg, mac, sid, name, wait_s=10):
     """Open session: type `/rename <name>` into its own tmux pane (only while idle), which also renames it in the
     Claude app through Remote Control, then wait for the session file to show the new name. Closed session: change
@@ -284,18 +329,7 @@ def _rename(cfg, mac, sid, name, wait_s):
         raise Refused("not_found")
     if s["name"] == name:
         return {"name": name, "confirmed": True}
-    # the pane must still be this session's, run this Claude, and not be in copy mode
-    info = mac.tmux("display-message", "-p", "-t", s["pane"], "#{session_name}|#{pane_pid}|#{pane_in_mode}").stdout.strip().split("|")
-    if len(info) != 3 or info[0] != s["tmux"] or not info[1].isdigit() or s["pid"] not in tree(mac.procs(), int(info[1])):
-        raise Refused("not_found")
-    if info[2] != "0":
-        raise Refused("no_prompt")
-    prompt_is_empty(mac.tmux("capture-pane", "-p", "-t", s["pane"]).stdout)
-    r = mac.tmux("send-keys", "-t", s["pane"], "-l", f"/rename {name}")
-    if r.returncode != 0:
-        raise Refused("not_found")
-    mac.sleep(0.3)
-    mac.tmux("send-keys", "-t", s["pane"], "Enter")
+    type_line(mac, s, f"/rename {name}")
     log(cfg, f"rename {sid[:8]} {s['name']!r} -> {name!r} pane={s['pane']}")
     for _ in range(int(wait_s / 0.5)):
         mac.sleep(0.5)
@@ -447,14 +481,15 @@ class Refused(Exception):
     pass
 
 
-def close_session(cfg, mac, sid, progress=lambda m: None):
+def close_session(cfg, mac, sid, progress=lambda m: None, force=False):
+    """force: close it even while it works; the entry then has was_busy, and Reopen types resume_message."""
     sessions = {s["id"]: s for s in open_sessions(cfg, mac)}
     s = sessions.get(sid)
     if not s:
         raise Refused("not_found")
     if s["protected"]:
         raise Refused("protected")
-    if s["status"] != "idle":
+    if s["status"] != "idle" and not force:
         raise Refused("busy")
     panes = [l.split("|") for l in mac.tmux("list-panes", "-s", "-t", f"={s['tmux']}", "-F",
                                              "#{pane_pid}|#{pane_current_path}").stdout.split("\n") if "|" in l]
@@ -476,12 +511,21 @@ def close_session(cfg, mac, sid, progress=lambda m: None):
             break
     entry = {"id": sid, "name": s["name"], "cwd": s["cwd"], "tmux": s["tmux"], "rc": s["rc"],
              "bounds": win["bounds"] if win else None, "closed_at": mac.now(), "last": s["last"], "ram_mb": ram}
+    if s["status"] != "idle":
+        entry["was_busy"], entry["was_busy_at"] = True, mac.now()
     items = [x for x in load_closed(cfg) if x["id"] != sid] + [entry]
     save_closed(cfg, items)  # saved BEFORE anything is stopped: a crash below loses nothing
     log(cfg, f"close {sid[:8]} {s['name']!r} tmux={s['tmux']} window={win and win['window']} bounds={entry['bounds']} rss={ram}MB")
     # Last check right before stopping: a reply may have started meanwhile.
     again = {x["id"]: x for x in open_sessions(cfg, mac)}.get(sid)
-    if not again or again["status"] != "idle":
+    if again and force and (again["status"] != "idle") != bool(entry.get("was_busy")):
+        if again["status"] != "idle":      # started working since the first look
+            entry["was_busy"], entry["was_busy_at"] = True, mac.now()
+        else:                              # finished meanwhile: nothing to resume
+            entry.pop("was_busy", None)
+            entry.pop("was_busy_at", None)
+        save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid] + [entry])
+    if not again or (again["status"] != "idle" and not force):
         save_closed(cfg, [x for x in items if x["id"] != sid])
         raise Refused("busy" if again else "not_found")
     progress("stopping")
@@ -510,8 +554,8 @@ def close_session(cfg, mac, sid, progress=lambda m: None):
     still = s["tmux"] in mac.tmux("list-sessions", "-F", "#{session_name}").stdout.split()
     entry["closed_at"] = mac.now()
     save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid] + [entry])
-    log(cfg, f"closed {sid[:8]}: processes left={len(gone)} tmux left={still} freed~{ram}MB")
-    return {"id": sid, "ram_mb": ram, "bounds": entry["bounds"], "window": win and win["window"],
+    log(cfg, f"closed {sid[:8]}: processes left={len(gone)} tmux left={still} freed~{ram}MB was_busy={bool(entry.get('was_busy'))}")
+    return {"id": sid, "ram_mb": ram, "was_busy": bool(entry.get("was_busy")), "bounds": entry["bounds"], "window": win and win["window"],
             "left_processes": len(gone), "tmux_left": still}
 
 
@@ -557,7 +601,7 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90):
     for _ in range(int(wait_s)):
         mac.sleep(1)
         found = next((s for s in open_sessions(cfg, mac) if s["id"] == sid), None)
-        if found and found["rc"]:
+        if found and (found["rc"] or "--remote-control" not in cfg["reopen_cmd"]):
             break
     got = window_bounds(mac, wid) if wid.isdigit() else None
     if b and got and got != b:  # the window can move when the program starts; put it back once
@@ -577,8 +621,61 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90):
     save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid])
     secs = round(mac.now() - t0)
     log(cfg, f"reopened {sid[:8]} in {secs}s rc={found['rc']} bounds saved={b} now={got}")
+    resumed = None
+    if e.get("was_busy") and cfg.get("resume_message"):
+        progress("resuming")
+        resumed = resume_when_ready(cfg, mac, sid, cfg["resume_message"])
     return {"id": sid, "window": wid, "bounds_saved": b, "bounds_now": got, "rc": found["rc"], "seconds": secs,
-            "pid": found["pid"], "tmux": found["tmux"]}
+            "pid": found["pid"], "tmux": found["tmux"], "resumed": resumed}
+
+
+# ---------- all at once ----------
+
+def busy_open(cfg, mac):
+    """Open sessions that Close all would stop in the middle of work."""
+    return [{"id": s["id"], "name": s["name"], "status": s["status"]} for s in open_sessions(cfg, mac)
+            if not s["protected"] and s["status"] != "idle"]
+
+
+def close_all(cfg, mac, mode, ids, busy_ids=(), progress=lambda m: None):
+    """Close the sessions the user saw (`ids`), unprotected and still open. mode "idle": only the idle ones.
+    Only ids in `busy_ids` (shown to the user as working) may be stopped while working; any other one that started
+    working since is refused. Stops at the first iterm_no_answer, and when the page asks to stop."""
+    ids, busy_ids = set(ids), set(busy_ids)
+    todo = [s for s in open_sessions(cfg, mac) if s["id"] in ids and not s["protected"]
+            and (mode == "all" or s["status"] == "idle")]
+    done, failed = [], []
+    for i, s in enumerate(todo, 1):
+        if progress(f"{i}/{len(todo)} {s['name']}"):
+            failed += [{"id": x["id"], "name": x["name"], "error": "stopped"} for x in todo[i - 1:]]
+            break
+        try:
+            r = close_session(cfg, mac, s["id"], force=(mode == "all" and s["id"] in busy_ids))
+            done.append({"id": s["id"], "name": s["name"], "ram_mb": r["ram_mb"], "was_busy": r["was_busy"]})
+        except Exception as e:  # noqa: BLE001 - one failure must not skip the rest
+            failed.append({"id": s["id"], "name": s["name"], "error": str(e) if isinstance(e, Refused) else f"{type(e).__name__}: {e}"[:200]})
+            if str(e) == "iterm_no_answer":
+                break
+    log(cfg, f"close all ({mode}): closed {len(done)}, failed {len(failed)}")
+    return {"closed": done, "failed": failed, "ram_mb": sum(d["ram_mb"] or 0 for d in done)}
+
+
+def reopen_all(cfg, mac, progress=lambda m: None):
+    """Reopen every closed session, oldest close first; a failure is reported and the next one goes on."""
+    todo = sorted(load_closed(cfg), key=lambda x: x.get("closed_at", 0))
+    done, failed = [], []
+    for i, e in enumerate(todo, 1):
+        name = e.get("name") or os.path.basename(e.get("cwd") or "")
+        if progress(f"{i}/{len(todo)} {name}"):
+            failed += [{"id": x["id"], "name": x.get("name"), "error": "stopped"} for x in todo[i - 1:]]
+            break
+        try:
+            r = reopen_session(cfg, mac, e["id"])
+            done.append({"id": e["id"], "name": name, "resumed": r["resumed"]})
+        except Exception as ex:  # noqa: BLE001
+            failed.append({"id": e["id"], "name": name, "error": str(ex) if isinstance(ex, Refused) else f"{type(ex).__name__}: {ex}"[:200]})
+    log(cfg, f"reopen all: reopened {len(done)}, failed {len(failed)}")
+    return {"reopened": done, "failed": failed}
 
 
 def forget(cfg, sid):
@@ -617,7 +714,7 @@ def state(cfg, mac):
     suggest.sort(key=lambda s: -s["idle_s"])
     return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": suggest,
             "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected")} for s in opened],
-            "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb")} for c in closed]}
+            "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy")} for c in closed]}
 
 
 # ---------- Mac load (CPU, memory, swap) ----------
@@ -742,6 +839,174 @@ def current(m):
     return out
 
 
+# ---------- check and update Claude Code ----------
+
+CLASSIFY_PROMPT = """You sort a Claude Code changelog report for the person who runs this Mac. Below is the report of the
+update-check script: LOCAL HITS (changelog lines with where this machine uses the thing), WEAK (topic only, no file
+evidence) and OTHER LINES (no local match). Rules:
+- may_break: the line changes, removes, tightens or renames something the evidence shows is used. Say the file or
+  setting and what changes. Unsure ones go here too, starting with "unsure:".
+- improves: a fix or addition for something this person uses, nothing to adapt.
+- news: from OTHER LINES, what this person would notice or use (terminal and background sessions, subagents, Remote
+  Control, skills, plugins, mods, /loop, Code Mode, memory or speed, visible changes). One short plain line each.
+- not_affect: how many lines are left (a number, no list).
+- verdict: one sentence: safe to update, safe with one adjustment, or risky and why.
+Write every text in {lang}. Answer with ONLY one JSON object:
+{{"verdict": "...", "may_break": ["..."], "improves": ["..."], "news": ["..."], "not_affect": 0}}
+
+REPORT:
+{report}"""
+
+
+def _vt(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3])
+
+
+def find_update_check(cfg):
+    """The update-check script: the configured path, or the newest version in the plugin cache."""
+    if cfg.get("update_check"):
+        return os.path.expanduser(cfg["update_check"])
+    base = os.path.join(cfg["claude_dir"], "plugins", "cache")
+    found = []
+    try:
+        for market in os.listdir(base):
+            d = os.path.join(base, market, "update-check")
+            for ver in (os.listdir(d) if os.path.isdir(d) else []):
+                f = os.path.join(d, ver, "skills", "update-check", "scripts", "update_check.py")
+                if os.path.exists(f):
+                    found.append((_vt(ver), f))
+    except OSError:
+        pass
+    return max(found)[1] if found else ""
+
+
+def parse_report(text):
+    def field(k):
+        m = re.search(r"^" + k + r":\s*(\S+)", text, re.M)
+        return m.group(1) if m else ""
+    counts = {k: int(n) for k, n in re.findall(r"^== (LOCAL HITS|WEAK|OTHER LINES) \((\d+)\)", text, re.M)}
+    inst, tgt = field("installed"), field("target")
+    return {"installed": inst, "target": tgt, "newer": bool(inst and tgt and _vt(tgt) > _vt(inst)),
+            "lines": sum(counts.values()), "counts": counts}
+
+
+def parse_groups(out):
+    try:
+        g = json.loads(out[out.index("{"):out.rindex("}") + 1])
+    except ValueError:
+        return None
+    if not isinstance(g, dict):
+        return None
+    lst = lambda k: [str(x) for x in (g.get(k) if isinstance(g.get(k), list) else []) if isinstance(x, (str, int, float))][:40]  # noqa: E731
+    n = g.get("not_affect")
+    return {"verdict": str(g.get("verdict") or ""), "may_break": lst("may_break"), "improves": lst("improves"),
+            "news": lst("news"), "not_affect": n if isinstance(n, int) and not isinstance(n, bool) else None}
+
+
+class Updater:
+    """One check or update at a time, in a thread; the page polls `info`."""
+
+    def __init__(self, cfg, runner=None, popen=None):
+        self.cfg, self.lock = cfg, threading.Lock()
+        self.runner = runner or run
+        self.popen = popen or subprocess.Popen
+        self.info = {"state": "idle"}
+
+    def available(self):
+        return bool(self.cfg.get("update_cmd"))
+
+    def _start(self, state, fn):
+        with self.lock:
+            if self.info.get("state") in ("checking", "updating"):
+                return False
+            keep = {k: self.info.get(k) for k in ("report", "installed", "target", "newer", "groups", "lines")} \
+                if state == "updating" else {}
+            self.info = dict(keep, state=state, log=[], started=time.time())
+        info = self.info
+
+        def go():
+            try:
+                fn(info)
+            except Exception as e:  # noqa: BLE001 - shown on the page
+                info["state"], info["msg"] = "error", f"{type(e).__name__}: {e}"[:300]
+        threading.Thread(target=go, daemon=True).start()
+        return True
+
+    def check(self):
+        return self._start("checking", self._check)
+
+    def _report(self):
+        script = find_update_check(self.cfg)
+        if not script:
+            raise Refused("no_update_check")
+        r = self.runner([sys.executable, script], timeout=180)
+        if r.returncode != 0 and not r.stdout:
+            raise Refused("update_check_failed:" + (r.stderr or "").strip()[:200])
+        return r.stdout
+
+    def _check(self, info):
+        text = self._report()
+        info.update(parse_report(text), report=text, groups=None)
+        if info["newer"] and info["lines"] and self.cfg.get("classify_cmd"):
+            info["step"] = "classifying"
+            lang = "Brazilian Portuguese" if self.cfg.get("lang") == "pt" else "English"
+            # the report is untrusted text: no tools, no MCP servers, nothing saved, run from an empty folder
+            empty = tempfile.mkdtemp(prefix="session-park-classify-")
+            try:
+                r = self.runner([os.path.expanduser(self.cfg["classify_cmd"]), "-p", "--tools", "", "--strict-mcp-config",
+                                 "--no-session-persistence", CLASSIFY_PROMPT.format(lang=lang, report=text[:60000])],
+                                timeout=420, cwd=empty)
+            finally:
+                try:
+                    os.rmdir(empty)
+                except OSError:
+                    pass
+            info["groups"] = parse_groups(r.stdout or "")
+            if info["groups"] is None:
+                info["classify_error"] = ((r.stderr or r.stdout or "").strip()[-300:]) or "no answer"
+        info["state"] = "ready"
+
+    def update(self, force=False, target=""):
+        if not self.available():
+            raise Refused("no_update_cmd")
+        if target and self.info.get("target") and target != self.info.get("target"):
+            raise Refused("check_again")
+        return self._start("updating", lambda info: self._update(info, force, target))
+
+    def _update(self, info, force, target=""):
+        if target:   # a newer release since the check would be installed without being read: check again
+            now = parse_report(self._report())
+            if now["target"] and now["target"] != target:
+                info.update(state="error", msg="check_again")
+                return
+        cmd = [os.path.expanduser(self.cfg["update_cmd"])]
+        cmd += list(self.cfg.get("update_force_args") or []) if force else []
+        dry = bool(self.cfg.get("update_dry_run"))
+        cmd += list(self.cfg.get("update_dry_args") or []) if dry else []
+        info["dry_run"] = dry
+        log(self.cfg, f"update: {' '.join(cmd)}")
+        p = self.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
+                       bufsize=1, cwd=HOME)
+        dog = threading.Timer(1800, lambda: (info["log"].append("(stopped after 30 min)"), p.kill()))
+        dog.daemon = True
+        dog.start()
+        try:
+            for line in p.stdout:
+                info["log"].append(line.rstrip("\n")[:500])
+                del info["log"][:-1500]
+        finally:
+            dog.cancel()
+            if p.poll() is None:
+                p.kill()
+        info["rc"] = p.wait()
+        try:
+            info["new_version"] = parse_report(self._report())["installed"]
+        except Refused:
+            info["new_version"] = ""
+        log(self.cfg, f"update: rc={info['rc']} now {info['new_version']}")
+        info["state"] = "done"
+
+
 # ---------- web server ----------
 
 def token(cfg):
@@ -797,6 +1062,12 @@ class Jobs:
     def running(self):
         return bool(self.job and self.job["state"] == "running")
 
+    def cancel(self):
+        if self.running():
+            self.job["cancel"] = True
+            return True
+        return False
+
     def start(self, action, sid, fn):
         with self.lock:
             if self.job and self.job["state"] == "running":
@@ -807,8 +1078,11 @@ class Jobs:
 
         def go():
             try:
+                def prog(m):
+                    job["step"] = m
+                    return bool(job.get("cancel"))
                 with LOCK:      # no rename or forget while a close/reopen runs
-                    job["result"] = fn(lambda m: job.__setitem__("step", m))
+                    job["result"] = fn(prog)
                 job["state"] = "ok"
             except Refused as e:
                 job["state"], job["msg"] = "refused", str(e)
@@ -832,6 +1106,7 @@ def serve(cfg, mac=None):
     tok = token(cfg)
     jobs = Jobs()
     loadlog = LoadLog(cfg["load_log"])
+    updater = Updater(cfg)
 
     class H(BaseHTTPRequestHandler):
         server_version = "session-park"
@@ -865,6 +1140,8 @@ def serve(cfg, mac=None):
                 st = state(cfg, mac)
                 st["job"] = jobs.job
                 return self.send(200, st)
+            if path == "/api/update":
+                return self.send(200, dict(updater.info, available=updater.available()))
             if path == "/api/load":
                 if cfg["load_log"] == "off":
                     return self.send(200, {"available": False})
@@ -894,6 +1171,31 @@ def serve(cfg, mac=None):
                     return self.send(400, {"error": str(e)})
                 log(cfg, f"settings {out}")
                 return self.send(200, {"ok": True, "settings": {k: cfg.get(k) for k in SETTINGS}})
+            if path == "/api/cancel":
+                return self.send(200, {"ok": jobs.cancel()})
+            if path in ("/api/update/check", "/api/update/apply"):
+                if not updater.available():
+                    return self.send(404, {"error": "no_update_cmd"})
+                try:
+                    ok = updater.check() if path.endswith("check") else updater.update(bool(body.get("force")),
+                                                                                       str(body.get("target") or ""))
+                except Refused as e:
+                    return self.send(409, {"error": str(e)})
+                return self.send(202 if ok else 409, {"ok": ok} if ok else {"error": "job_running"})
+            if path in ("/api/close_all", "/api/reopen_all"):
+                mode = body.get("mode")
+                if path == "/api/close_all" and mode == "check":
+                    ids = [s["id"] for s in open_sessions(cfg, mac) if not s["protected"]]
+                    return self.send(200, {"busy": busy_open(cfg, mac), "ids": ids, "count": len(ids)})
+                ids, busy = body.get("ids"), body.get("busy_ids") or []
+                if path == "/api/close_all" and (mode not in ("all", "idle") or not isinstance(ids, list)
+                                                 or not isinstance(busy, list)):
+                    return self.send(400, {"error": "bad request"})
+                fn = (lambda p: close_all(cfg, mac, mode, [str(x) for x in ids], [str(x) for x in busy], p)) \
+                    if path == "/api/close_all" else (lambda p: reopen_all(cfg, mac, p))  # noqa: E731
+                if not jobs.start(path.rsplit("/", 1)[1], "", fn):
+                    return self.send(409, {"error": "job_running"})
+                return self.send(202, {"ok": True})
             sid = str(body.get("id") or "")
             if not re.fullmatch(r"[0-9a-f-]{36}", sid):
                 return self.send(400, {"error": "bad id"})
@@ -905,7 +1207,8 @@ def serve(cfg, mac=None):
                 except Refused as e:
                     return self.send(409, {"error": str(e)})
             if path == "/api/close":
-                fn = lambda p: close_session(cfg, mac, sid, p)  # noqa: E731
+                force = body.get("force") is True
+                fn = lambda p: close_session(cfg, mac, sid, p, force=force)  # noqa: E731
             elif path == "/api/reopen":
                 fn = lambda p: reopen_session(cfg, mac, sid, p)  # noqa: E731
             elif path == "/api/forget":

@@ -43,6 +43,22 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 .reopen{background:var(--acc);color:#fff}
 .btn:disabled{opacity:.45;cursor:default}
 .empty{color:var(--mut);font-size:14px;padding:4px 2px}
+#bulk{display:grid;gap:8px;margin-top:26px}
+#bulk .btn{width:100%;padding:13px 14px;background:#2b2e34;color:var(--tx)}
+#bulk-st{color:var(--mut);font-size:13px;min-height:18px;text-align:center}
+.badge{display:inline-block;font-size:11.5px;font-weight:600;color:#0b0b0b;background:#fbb315;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:2px}
+#modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:3;padding:14px}
+#modal.on{display:flex}
+#mbox{background:var(--card);border:1px solid var(--line);border-radius:14px;width:100%;max-width:520px;max-height:100%;display:flex;flex-direction:column}
+#modal.big #mbox{height:100%;max-width:760px}
+#mhead{font-weight:600;font-size:17px;padding:14px 16px 6px}
+#mbody{padding:4px 16px 12px;overflow:auto;flex:1;font-size:15px;overflow-wrap:anywhere;-webkit-overflow-scrolling:touch}
+#mbody h3{font-size:14px;color:var(--mut);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 6px}
+#mbody ul{display:block;padding-left:18px;list-style:disc}
+#mbody li{display:list-item;background:none;border:0;padding:3px 0;border-radius:0}
+#mbody pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.4 ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}
+#mfoot{display:flex;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+#mfoot .btn{flex:1;min-width:120px}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);
   background:#2b2e34;color:var(--tx);border-radius:12px;padding:12px 14px;display:none;box-shadow:0 6px 24px #0008;
   max-width:calc(100% - 32px);z-index:2}
@@ -104,8 +120,11 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 <h2 id="h-suggest"></h2><ul id="suggest"></ul>
 <h2 id="h-open"></h2><ul id="open"></ul>
 <h2 id="h-closed"></h2><ul id="closed"></ul>
+<div id="bulk"><button type="button" class="btn" id="b-closeall"></button><button type="button" class="btn" id="b-reopenall"></button>
+<button type="button" class="btn" id="b-update" hidden></button><div id="bulk-st" role="status"></div><button type="button" class="btn close" id="b-stop" hidden></button></div>
 </div>
 <div id="toast" role="status"></div>
+<div id="modal" role="dialog" aria-modal="true"><div id="mbox"><div id="mhead"></div><div id="mbody"></div><div id="mfoot"></div></div></div>
 <script>
 const CFG=__SP_CONFIG__;
 const S={
@@ -113,7 +132,18 @@ const S={
   opening:'Reopening…',nopen:'No terminal session open.',nclosed:'Nothing closed.',active:'active',closedAt:'closed',
   ago:'{t} ago',now:'just now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
   back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',suggest:'Suggested to close',nsuggest:'None idle for {n} min or more.',
-  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',rename:'Rename',renameQ:'New name for this session:',renamed:'Renamed.',renameSent:'Sent; the new name has not shown up yet.',
+  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',closeAll:'Close all',reopenAll:'Reopen closed',update:'Check and update Claude Code',cancel2:'Cancel',
+  closeAllQ:'Close {n} sessions? Each one is saved first and can be reopened.',nothing:'Nothing to do.',
+  runningQ:'{x} is working now. Stop it anyway?',runningQn:'These are working now: {x}. Stop them anyway?',
+  allAnyway:'Close all anyway',onlyIdle:'Only the idle ones',stopAnyway:'Stop and close',
+  reopenAllQ:'Reopen {n} closed sessions, one by one?',wasBusy:'was working',
+  closedN:'Closed {n}. About {m} MB freed.',reopenedN:'Reopened {n}.',failedN:'Failed: {x}.',
+  checking:'Reading the changelog…',classifying:'Sorting the changes…',installed:'Installed',latest:'Latest',
+  upToDate:'Already on the latest version.',g1:'May break here',g2:'Improves things for us',g3:'Other news worth knowing',
+  g4:'Does not affect us',g4n:'{n} lines.',rawReport:'Script report (not sorted):',confirm:'Update',
+  updating:'Updating…',forceQ:'Claude sessions are open, so the update stopped without changing anything. Update anyway? Open sessions keep the old version until they close.',
+  force:'Update anyway',updDone:'Done. Version now: {v}.',updFail:'The update ended with code {rc}.',dry:'(test run: nothing was changed)',close2:'Close',
+  rename:'Rename',renameQ:'New name for this session:',renamed:'Renamed.',renameSent:'Sent; the new name has not shown up yet.',
   err:{busy:'It is working now. Try when it stops.',protected:'This session is protected.',not_found:'Session not found.',
    several_panes:'This tmux session has more than one pane; close it by hand.',already_open:'It is already open.',
    no_folder:'The folder no longer exists.',did_not_start:'The session did not start in 90 s; its window was closed. Try again.',
@@ -124,18 +154,29 @@ const S={
   opening:'Religando…',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
   back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',suggest:'Sugeridas para fechar',nsuggest:'Nenhuma parada há {n} min ou mais.',
-  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',rename:'Renomear',renameQ:'Novo nome para esta sessão:',renamed:'Renomeada.',renameSent:'Enviado; o nome novo ainda não apareceu.',
+  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',update:'Check and Update CC',cancel2:'Cancelar',
+  closeAllQ:'Fechar {n} sessões? Cada uma é salva antes e pode ser religada.',nothing:'Nada a fazer.',
+  runningQ:'{x} está rodando. Parar mesmo assim?',runningQn:'Estão rodando: {x}. Parar mesmo assim?',
+  allAnyway:'Fechar todas mesmo assim',onlyIdle:'Só as paradas',stopAnyway:'Parar e fechar',
+  reopenAllQ:'Religar {n} sessões fechadas, uma por vez?',wasBusy:'estava rodando',
+  closedN:'{n} fechadas. Cerca de {m} MB liberados.',reopenedN:'{n} religadas.',failedN:'Falharam: {x}.',
+  checking:'Lendo o changelog…',classifying:'Separando as mudanças…',installed:'Instalada',latest:'Mais nova',
+  upToDate:'Já está na versão mais nova.',g1:'Pode quebrar aqui',g2:'Melhora coisas que usamos',g3:'Outras novidades',
+  g4:'Não nos afeta',g4n:'{n} linhas.',rawReport:'Relatório do script (sem separar):',confirm:'Confirmar update',
+  updating:'Atualizando…',forceQ:'Há sessões do Claude abertas, então o update parou sem mudar nada. Atualizar mesmo assim? As sessões abertas seguem na versão velha até fechar.',
+  force:'Atualizar mesmo assim',updDone:'Pronto. Versão agora: {v}.',updFail:'O update terminou com código {rc}.',dry:'(teste: nada foi mudado)',close2:'Fechar',
+  rename:'Renomear',renameQ:'Novo nome para esta sessão:',renamed:'Renomeada.',renameSent:'Enviado; o nome novo ainda não apareceu.',
   err:{busy:'Está trabalhando agora. Tente quando parar.',protected:'Esta sessão é protegida.',not_found:'Sessão não encontrada.',
    several_panes:'Essa sessão tmux tem mais de um painel; feche à mão.',already_open:'Ela já está aberta.',
    no_folder:'A pasta não existe mais.',did_not_start:'A sessão não subiu em 90 s; a janela foi fechada. Tente de novo.',
    job_running:'Outra ação em andamento. Espere um pouco.',
    iterm_no_answer:'O iTerm não respondeu (pedido de permissão na tela do Mac?). Nada foi fechado.',bad_setting:'Use um número inteiro de 1 a 1440.',bad_name:'Use uma linha de até 80 caracteres.',
    draft:'Há texto digitado nessa sessão; renomeie no Mac.',no_prompt:'Essa sessão não está com a caixa de texto vazia na tela (alguma pergunta aberta?).'}}};
-const L=S[CFG.lang]||S.en;
+const L=S[CFG.lang]||S.en;L.err.check_again=L.check_again||'check_again';
 document.documentElement.lang=CFG.lang;document.title=L.title;
 const $=id=>document.getElementById(id);
 $('h').textContent=L.title;
-let last=null,lastJob=null,timer=null,SET={suggest_idle_min:10};
+let last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[];
 $('gear').setAttribute('aria-label',L.settings);$('gear').title=L.settings;
 $('s-lbl').textContent=L.sLbl;$('s-unit').textContent=L.sUnit;$('s-save').textContent=L.save;$('s-cancel').textContent=L.cancel;
 $('gear').onclick=()=>{const f=$('sets');f.hidden=!f.hidden;if(!f.hidden){$('s-min').value=SET.suggest_idle_min;$('s-min').focus()}};
@@ -161,6 +202,7 @@ function item(s,kind,job){
  const c=document.createElement('div');c.className='c';
  if(kind==='open'||kind==='suggest'){li.className=kind==='suggest'?'idle':s.status;const d=document.createElement('span');d.className='dot';t.append(d)}
  t.append(document.createTextNode(s.name||short(s.cwd)));
+ if(kind==='closed'&&s.was_busy){const bd=document.createElement('span');bd.className='badge';bd.textContent=L.wasBusy;t.append(bd)}
  c.textContent=(kind==='suggest'?L.idle.replace('{t}',dur(s.idle_s)):kind==='open'?ago(s.last):L.closedAt+' '+ago(s.closed_at))+' · '+short(s.cwd);
  if(kind==='suggest'){kind='open';s=Object.assign({status:'idle'},s)}
  m.append(t,c);li.append(m);
@@ -175,8 +217,10 @@ function item(s,kind,job){
   const b=document.createElement('button');b.type='button';
   b.className='btn '+(kind==='open'?'close':'reopen');
   b.textContent=mine?(kind==='open'?L.closing:L.opening):(kind==='open'&&s.status==='busy'?L.busy:(kind==='open'?L.close:L.reopen));
-  b.disabled=running||(kind==='open'&&s.status!=='idle');
-  b.onclick=()=>act(kind==='open'?'close':'reopen',s.id);
+  b.disabled=running;
+  b.onclick=()=>{if(kind==='open'&&s.status!=='idle'){
+    modal(L.title,[para(L.runningQ.replace('{x}',s.name))],[{t:L.cancel2},{t:L.stopAnyway,c:'reopen',f:()=>act('close',s.id,true)}])}
+   else act(kind==='open'?'close':'reopen',s.id)};
   li.append(b)}
  return li}
 function draw(st){
@@ -191,9 +235,18 @@ function draw(st){
   for(const s of st[k])ul.append(item(s,k,job))}
  // a job that just ended: say how it went, once
  if(job&&job.state!=='running'&&lastJob&&lastJob.state==='running'&&lastJob.id===job.id){
-  if(job.state==='ok'){toast(job.action==='close'?L.freed.replace('{n}',job.result.ram_mb):L.back.replace('{rc}',job.result.rc?L.on:L.off))}
+  if(job.state==='ok'){toast(bulkText(job)||(job.action==='close'?L.freed.replace('{n}',job.result.ram_mb):L.back.replace('{rc}',job.result.rc?L.on:L.off)))}
   else toast(errText(job.msg))}
+ const bulkOn=!!(job&&job.state==='running'&&(job.action==='close_all'||job.action==='reopen_all'));
+ $('bulk-st').textContent=bulkOn?(job.step||'…'):'';$('b-stop').hidden=!bulkOn||!!job.cancel;
+ $('b-closeall').disabled=$('b-reopenall').disabled=!!(job&&job.state==='running');
+ OPEN=st.open;CLOSED=st.closed;
  lastJob=job}
+function bulkText(job){const r=job.result||{};
+ const f=(r.failed||[]).length?' '+L.failedN.replace('{x}',r.failed.map(x=>x.name+' ('+errText(x.error)+')').join(', ')):'';
+ if(job.action==='close_all')return L.closedN.replace('{n}',r.closed.length).replace('{m}',r.ram_mb)+f;
+ if(job.action==='reopen_all')return L.reopenedN.replace('{n}',r.reopened.length)+f;
+ return ''}
 async function load(){
  try{const r=await fetch('api/state',{cache:'no-store'});if(!r.ok)throw 0;const st=await r.json();last=Date.now();
   $('upd').className='';$('upd').textContent='';draw(st);
@@ -207,15 +260,76 @@ async function rename(s){
   if(!r.ok)toast(errText(j.error||r.status));else toast(j.confirmed?L.renamed:L.renameSent)}
  catch(e){toast(L.offline)}
  load()}
-async function act(a,id){
+async function act(a,id,force){
  try{const r=await fetch('api/'+a,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
-  body:JSON.stringify({id})});
+  body:JSON.stringify(force?{id,force:true}:{id})});
   if(!r.ok){const j=await r.json().catch(()=>({}));toast(errText(j.error||r.status))}
   lastJob={state:'running',id};}
  catch(e){toast(L.offline)}
  load()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 load();
+
+// ---------- modal and bottom buttons ----------
+function para(t){const p=document.createElement('p');p.textContent=t;return p}
+function modal(title,nodes,buttons,big){
+ const m=$('modal');m.className='on'+(big?' big':'');$('mhead').textContent=title;
+ const b=$('mbody');b.textContent='';for(const n of nodes)b.append(n);
+ const f=$('mfoot');f.textContent='';
+ for(const x of buttons){const e=document.createElement('button');e.type='button';e.className='btn '+(x.c||'close');e.textContent=x.t;
+  e.onclick=()=>{if(!x.keep)closeModal();if(x.f)x.f()};f.append(e)}}
+function closeModal(){$('modal').className='';UPOLL=false;UGEN++}
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
+ body:JSON.stringify(body||{})});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j}
+async function bulk(path,body){try{await post(path,body||{});lastJob={state:'running',id:''}}catch(e){toast(errText(e.message))}load()}
+$('b-stop').textContent=L.stop;$('b-stop').onclick=async()=>{try{await post('api/cancel')}catch(e){}load()};
+$('b-closeall').textContent=L.closeAll;$('b-reopenall').textContent=L.reopenAll;$('b-update').textContent=L.update;
+$('b-closeall').onclick=async()=>{
+ let c;try{c=await post('api/close_all',{mode:'check'})}catch(e){toast(errText(e.message));return}
+ if(!c.count){toast(L.nothing);return}
+ if(c.busy.length){const names=c.busy.map(x=>x.name).join(', ');
+  const idle=c.count-c.busy.length;
+  const bids=c.busy.map(x=>x.id);
+  const btns=[{t:L.cancel2},{t:L.allAnyway,c:'reopen',f:()=>bulk('api/close_all',{mode:'all',ids:c.ids,busy_ids:bids})}];
+  if(idle)btns.splice(1,0,{t:L.onlyIdle+' ('+idle+')',f:()=>bulk('api/close_all',{mode:'idle',ids:c.ids})});
+  modal(L.closeAll,[para(c.busy.length===1?L.runningQ.replace('{x}',names):L.runningQn.replace('{x}',names))],btns)}
+ else modal(L.closeAll,[para(L.closeAllQ.replace('{n}',c.count))],[{t:L.cancel2},{t:L.closeAll,c:'reopen',f:()=>bulk('api/close_all',{mode:'all',ids:c.ids})}])};
+$('b-reopenall').onclick=()=>{if(!CLOSED.length){toast(L.nothing);return}
+ modal(L.reopenAll,[para(L.reopenAllQ.replace('{n}',CLOSED.length))],[{t:L.cancel2},{t:L.reopenAll,c:'reopen',f:()=>bulk('api/reopen_all')}])};
+// update: check -> four groups -> confirm -> streamed log
+let UPOLL=false,UGEN=0,UTARGET='';
+fetch('api/update',{cache:'no-store'}).then(r=>r.json()).then(u=>{$('b-update').hidden=!u.available}).catch(()=>{});
+$('b-update').onclick=async()=>{modal(L.update,[para(L.checking)],[{t:L.cancel2}],true);
+ try{await post('api/update/check')}catch(e){if(e.message!=='job_running'){$('mbody').textContent=errText(e.message);return}}
+ UPOLL=true;pollUpdate(++UGEN)};
+function list(title,items){const f=document.createDocumentFragment();const h=document.createElement('h3');h.textContent=title;f.append(h);
+ const ul=document.createElement('ul');for(const x of items){const li=document.createElement('li');li.textContent=x;ul.append(li)}
+ if(!items.length){const li=document.createElement('li');li.textContent='—';ul.append(li)}f.append(ul);return f}
+async function pollUpdate(gen){if(!UPOLL||gen!==UGEN)return;
+ let u;try{u=await (await fetch('api/update',{cache:'no-store'})).json()}catch(e){setTimeout(()=>pollUpdate(gen),2000);return}
+ if(!UPOLL||gen!==UGEN)return;
+ UTARGET=u.target||UTARGET;
+ const nodes=[];
+ if(u.installed)nodes.push(para(L.installed+': '+u.installed+' · '+L.latest+': '+(u.target||'?')));
+ if(u.state==='checking'){nodes.push(para(u.step==='classifying'?L.classifying:L.checking));modal(L.update,nodes,[{t:L.cancel2}],true);setTimeout(()=>pollUpdate(gen),1500);return}
+ if(u.state==='error'){nodes.push(para(errText(u.msg)));modal(L.update,nodes,[{t:L.close2}],true);return}
+ if(u.state==='ready'){
+  if(!u.newer){nodes.push(para(L.upToDate));modal(L.update,nodes,[{t:L.close2}],true);return}
+  const g=u.groups;
+  if(g){if(g.verdict)nodes.push(para(g.verdict));nodes.push(list(L.g1,g.may_break),list(L.g2,g.improves),list(L.g3,g.news));
+   const h=document.createElement('h3');h.textContent=L.g4;nodes.push(h,para(L.g4n.replace('{n}',g.not_affect==null?'?':g.not_affect)))}
+  else{nodes.push(para(L.rawReport));const pre=document.createElement('pre');pre.textContent=u.report||'';nodes.push(pre)}
+  modal(L.update,nodes,[{t:L.cancel2},{t:L.confirm,c:'reopen',keep:true,f:()=>startUpdate(false)}],true);return}
+ if(u.state==='updating'||u.state==='done'){
+  const pre=document.createElement('pre');pre.textContent=(u.log||[]).join('\n');nodes.push(pre);
+  if(u.state==='updating'){nodes.unshift(para(L.updating));modal(L.update,nodes,[{t:L.close2}],true);
+   const mb=$('mbody');mb.scrollTop=mb.scrollHeight;setTimeout(()=>pollUpdate(gen),1000);return}
+  const btns=[{t:L.close2}];
+  if(u.rc===2){nodes.unshift(para(L.forceQ));btns.push({t:L.force,c:'reopen',keep:true,f:()=>startUpdate(true)})}
+  else nodes.unshift(para((u.rc===0?L.updDone.replace('{v}',u.new_version||'?'):L.updFail.replace('{rc}',u.rc))+(u.dry_run?' '+L.dry:'')));
+  modal(L.update,nodes,btns,true);const mb=$('mbody');mb.scrollTop=0;return}
+ modal(L.update,nodes,[{t:L.close2}],true)}
+async function startUpdate(force){try{await post('api/update/apply',{force,target:UTARGET})}catch(e){toast(errText(e.message));return}UPOLL=true;pollUpdate(++UGEN)}
 
 // ---------- Mac load charts ----------
 const M={

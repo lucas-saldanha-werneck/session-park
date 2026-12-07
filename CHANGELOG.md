@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-12-07
+
+- Bottom buttons: **Close all** (asks when some sessions are working: all anyway, only the idle ones, or cancel;
+  stops at the first "iTerm did not answer"), **Reopen closed** (one by one, failures reported, the rest go on) and
+  **Check and update Claude Code** (update-check report sorted into four groups by `classify_cmd -p`, then `update_cmd`
+  with its output streamed; exit code 2 offers `update_force_args`). New options `update_*`, `classify_cmd`.
+- A working session can be closed on purpose (confirm on its card). It is saved with `was_busy`, shows a "was working"
+  badge, and after Reopen the page types `resume_message` into it once it is idle with an empty input box.
+- Reopen waits for Remote Control only when `reopen_cmd` asks for it.
+
 ## 0.2.0 - 2026-12-07
 
 - Mac load on top of the page: CPU use, memory pressure (colored green / yellow / red by the macOS pressure level)
