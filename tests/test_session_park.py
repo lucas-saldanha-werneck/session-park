@@ -103,7 +103,7 @@ class Base(unittest.TestCase):
         with open(cfgfile, "w") as f:
             json.dump({"claude_dir": os.path.join(self.tmp, "claude"), "state_dir": os.path.join(self.tmp, "state"),
                        "allowed_hosts": ["sessions.example.com"], "access_emails": ["me@example.com"],
-                       "port": 0}, f)
+                       "port": 0, "load_log": os.path.join(self.tmp, "no-log.jsonl")}, f)
         self.cfg = sp.load_config(cfgfile)
         os.makedirs(os.path.join(self.cfg["claude_dir"], "sessions"))
         self.write_session(200, SID, "idle", "t1:@1.%1")
@@ -271,6 +271,115 @@ class TestServer(Base):
         self.assertEqual(st["job"]["state"], "ok", st["job"])
         self.assertEqual(st["closed"][0]["id"], SID)
         self.assertEqual(st["open"], [])
+        req = urllib.request.Request(base + "/api/settings", data=json.dumps({"suggest_idle_min": 30}).encode(),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        self.assertEqual(e.exception.code, 403)  # no CSRF token
+        req.add_header("X-CSRF-Token", tok)
+        self.assertEqual(json.load(urllib.request.urlopen(req))["settings"], {"suggest_idle_min": 30})
+        self.assertEqual(json.load(urllib.request.urlopen(base + "/api/load?range=7d")), {"available": False})
+
+
+class TestPackaging(unittest.TestCase):
+    def test_versions_match(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, ".claude-plugin", "plugin.json")) as f:
+            self.assertEqual(json.load(f)["version"], sp.VERSION)
+        with open(os.path.join(root, "skills", "session-park", "SKILL.md")) as f:
+            self.assertIn('version: "%s"' % sp.VERSION, f.read())
+
+
+class TestSuggest(Base):
+    def test_idle_long_enough_is_suggested(self):
+        self.mac.t = 1700000000 + 11 * 60
+        st = sp.state(self.cfg, self.mac)
+        self.assertEqual([x["id"] for x in st["suggest"]], [SID])
+        self.assertEqual(st["suggest"][0]["idle_s"], 660)
+        self.assertEqual(st["settings"], {"suggest_idle_min": 10})
+
+    def test_recent_busy_or_protected_is_not(self):
+        self.mac.t = 1700000000 + 9 * 60
+        self.assertEqual(sp.state(self.cfg, self.mac)["suggest"], [])
+        self.mac.t = 1700000000 + 60 * 60
+        self.cfg["protect"] = ["Proj"]
+        self.assertEqual(sp.state(self.cfg, self.mac)["suggest"], [])
+        self.cfg["protect"] = []
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        self.assertEqual(sp.state(self.cfg, self.mac)["suggest"], [])
+
+    def test_transcript_activity_counts(self):
+        d = os.path.join(self.cfg["claude_dir"], "projects", "x")
+        os.makedirs(d)
+        p = os.path.join(d, SID + ".jsonl")
+        open(p, "w").close()
+        os.utime(p, (1700000000 + 600, 1700000000 + 600))
+        self.mac.t = 1700000000 + 11 * 60
+        self.assertEqual(sp.state(self.cfg, self.mac)["suggest"], [])
+
+    def test_setting_is_saved_in_the_config_file(self):
+        self.assertEqual(sp.save_setting(self.cfg, "suggest_idle_min", 25), 25)
+        with open(self.cfg["config_file"]) as f:
+            data = json.load(f)
+        self.assertEqual(data["suggest_idle_min"], 25)
+        self.assertEqual(data["access_emails"], ["me@example.com"])   # other keys kept
+        self.assertEqual(sp.load_config(self.cfg["config_file"])["suggest_idle_min"], 25)
+        for bad in (0, 1441, "10", True, None):
+            with self.assertRaises(sp.Refused):
+                sp.save_setting(self.cfg, "suggest_idle_min", bad)
+        with self.assertRaises(sp.Refused):
+            sp.save_setting(self.cfg, "port", 80)
+
+
+class TestLoad(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.path = os.path.join(self.tmp, "carga.jsonl")
+
+    def line(self, ts, **kw):
+        m = {"ts": ts, "load": [3.0, 2, 1], "swap_used_mb": 1000, "swap_total_mb": 4096,
+             "cpu_top": [{"app": "claude", "cpu": 80.0, "mb": 900, "n": 3}],
+             "mem_top": [{"app": "claude", "cpu": 80.0, "mb": 900, "n": 3}, {"app": "node", "cpu": 1.0, "mb": 100, "n": 9}]}
+        m.update(kw)
+        with open(self.path, "a") as f:
+            f.write(json.dumps(m) + "\n")
+
+    def test_missing_log_is_not_available(self):
+        self.assertEqual(sp.LoadLog(self.path).series("1h"), {"available": False})
+
+    def test_series_now_and_old_lines(self):
+        now = 1_800_000_000
+        self.line(now - 120)                                    # old carga-vigia: no cpu / pressure
+        self.line(now - 60, cpu_pct=40.0, mem_free_pct=30, mem_pressure=2, mem_used_mb=6000, mem_total_mb=8192)
+        lg = sp.LoadLog(self.path)
+        d = lg.series("1h", now)
+        self.assertTrue(d["available"])
+        self.assertEqual(len(d["points"]), 2)
+        self.assertIsNone(d["points"][0][1])
+        self.assertEqual(d["points"][1][1:5], [40.0, 40.0, 70.0, 2])
+        self.assertEqual(d["now"]["mem_pressure"], 2)
+        self.assertEqual([a["app"] for a in d["now"]["apps"]], ["claude", "node"])
+        # appended lines are read; a half-written line waits
+        self.line(now, cpu_pct=60.0)
+        with open(self.path, "a") as f:
+            f.write('{"ts": 1')
+        self.assertEqual(len(lg.series("1h", now)["points"]), 3)
+
+    def test_downsample_buckets(self):
+        rows = [(1000 + i * 60, float(i), 50.0, 1 if i < 4 else 4, 100, 5000, 1.0) for i in range(10)]
+        out = sp.downsample(rows, 300)
+        self.assertEqual(len(out), 3)          # buckets 900, 1200, 1500
+        self.assertEqual(out[0][2], 3.0)       # cpu max of the first bucket (i 0..3)
+        self.assertEqual(out[0][1], 1.5)       # cpu average
+        self.assertEqual((out[0][4], out[1][4]), (1, 4))   # worst pressure level of each bucket
+
+    def test_rotated_log_is_read_again(self):
+        self.line(1_800_000_000, cpu_pct=10.0)
+        lg = sp.LoadLog(self.path)
+        lg.series("1h", 1_800_000_000)
+        os.remove(self.path)
+        self.line(1_800_000_000, cpu_pct=20.0)
+        self.assertEqual(lg.series("1h", 1_800_000_000)["points"][-1][1], 20.0)
 
 
 if __name__ == "__main__":

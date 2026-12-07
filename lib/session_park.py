@@ -12,7 +12,7 @@ import json, os, re, secrets, shlex, signal, subprocess, sys, threading, time
 
 HOME = os.path.expanduser("~")
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -32,7 +32,14 @@ DEFAULTS = {
     "tmux": "",
     "claude_dir": "",
     "state_dir": "",
+    # JSON-lines log of carga-vigia (mac-remote plugin) for the CPU/memory charts. "off" hides the charts.
+    "load_log": "",
+    # "Suggested to close": open sessions idle (not working) for at least this many minutes. Set from the page.
+    "suggest_idle_min": 10,
 }
+
+# Settings the page may change (written back to the config file): key -> (min, max)
+SETTINGS = {"suggest_idle_min": (1, 1440)}
 
 
 def config_path():
@@ -41,13 +48,15 @@ def config_path():
 
 def load_config(path=None):
     cfg = dict(DEFAULTS)
+    cfg["config_file"] = path or config_path()
     try:
-        with open(path or config_path()) as f:
+        with open(cfg["config_file"]) as f:
             cfg.update(json.load(f))
     except FileNotFoundError:
         pass
     cfg["claude_dir"] = cfg["claude_dir"] or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
     cfg["state_dir"] = cfg["state_dir"] or os.path.join(HOME, ".local", "state", "session-park")
+    cfg["load_log"] = os.path.expanduser(cfg["load_log"] or os.path.join(HOME, "Library", "Logs", "carga-vigia", "carga.jsonl"))
     if not cfg["tmux"]:
         cfg["tmux"] = next((p for p in ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux")
                             if os.path.exists(p)), "tmux")
@@ -61,6 +70,28 @@ def run(cmd, timeout=30, **kw):
         return subprocess.CompletedProcess(cmd, 127, "", str(e))
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+
+
+def save_setting(cfg, key, value):
+    """Validate one page setting, write it into the config file (other keys kept) and into cfg."""
+    if key not in SETTINGS or isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise Refused("bad_setting")
+    lo, hi = SETTINGS[key]
+    value = int(value)
+    if not lo <= value <= hi:
+        raise Refused("bad_setting")
+    try:
+        with open(cfg["config_file"]) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        data = {}
+    except ValueError:
+        raise Refused("config_unreadable")
+    data[key] = value
+    os.makedirs(os.path.dirname(cfg["config_file"]) or ".", exist_ok=True)
+    write_json(cfg["config_file"], data)
+    cfg[key] = value
+    return value
 
 
 def write_json(path, data):
@@ -198,6 +229,7 @@ def open_sessions(cfg, mac):
         s = {"id": d.get("sessionId"), "pid": pid, "name": d.get("name") or os.path.basename(d.get("cwd") or ""),
              "cwd": d.get("cwd") or HOME, "tmux": tsess, "status": d.get("status") or "?",
              "rc": bool(d.get("bridgeSessionId")), "last": (d.get("updatedAt") or d.get("startedAt") or 0) / 1000}
+        s["last"] = max(s["last"], transcript_mtime(cfg, s["id"]) if s["id"] else 0)
         s["protected"] = is_protected(cfg, s)
         out.append(s)
     out.sort(key=lambda s: -s["last"])
@@ -475,8 +507,120 @@ def state(cfg, mac):
         c = dict(e)
         c["last"] = max(e.get("last") or 0, transcript_mtime(cfg, e["id"]))
         closed.append(c)
-    return {"open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "last", "protected")} for s in opened],
+    now = mac.now()
+    limit = float(cfg.get("suggest_idle_min") or DEFAULTS["suggest_idle_min"]) * 60
+    # never a busy, protected or unknown-status session; app (non-tmux) sessions are not in `opened` at all
+    suggest = [{"id": s["id"], "name": s["name"], "cwd": s["cwd"], "last": s["last"], "idle_s": int(now - s["last"])}
+               for s in opened if s["status"] == "idle" and not s["protected"] and s["last"] and now - s["last"] >= limit]
+    suggest.sort(key=lambda s: -s["idle_s"])
+    return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": suggest,
+            "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "last", "protected")} for s in opened],
             "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb")} for c in closed]}
+
+
+# ---------- Mac load (CPU, memory, swap) ----------
+# Read from the JSON-lines log that carga-vigia (mac-remote plugin, >= 0.6.0) appends every 60 s. Older lines
+# have no cpu_pct / mem_pressure: those points are null and the chart shows a gap, never an estimate.
+
+RANGES = {"1h": (3600, 60), "24h": (86400, 300), "7d": (7 * 86400, 1800)}  # window s, bucket s
+
+
+def _num(x):
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+class LoadLog:
+    """Keeps the log's measurements in memory, reading only what was appended since the last call."""
+
+    def __init__(self, path):
+        self.path = path
+        self.rows = []      # (ts, cpu %, pressure %, pressure level, swap MB, used MB, load1)
+        self.last = None    # last full measurement (dict)
+        self.pos = 0
+        self.ino = None
+        self.lock = threading.Lock()
+
+    def refresh(self):
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return False
+        if st.st_ino != self.ino or st.st_size < self.pos:   # rotated or pruned: read again from the top
+            self.rows, self.pos, self.ino, self.last = [], 0, st.st_ino, None
+        if st.st_size == self.pos:
+            return True
+        with open(self.path, "rb") as f:
+            f.seek(self.pos)
+            data = f.read()
+        end = data.rfind(b"\n") + 1          # leave a half-written last line for next time
+        self.pos += end
+        for line in data[:end].splitlines():
+            try:
+                m = json.loads(line)
+                ts = int(m["ts"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            fp = _num(m.get("mem_free_pct"))
+            load = m.get("load") or [None]
+            self.rows.append((ts, _num(m.get("cpu_pct")), None if fp is None else 100 - fp, _num(m.get("mem_pressure")),
+                              _num(m.get("swap_used_mb")), _num(m.get("mem_used_mb")), _num(load[0])))
+            self.last = m
+        cut = time.time() - 8 * 86400
+        if self.rows and self.rows[0][0] < cut:
+            self.rows = [r for r in self.rows if r[0] >= cut]
+        return True
+
+    def series(self, rng, now=None):
+        with self.lock:
+            ok = self.refresh()
+            rows, last = list(self.rows), self.last
+        if not ok:
+            return {"available": False}
+        span, step = RANGES.get(rng, RANGES["1h"])
+        now = now or time.time()
+        return {"available": True, "range": rng if rng in RANGES else "1h", "step": step, "from": int(now - span),
+                "to": int(now), "points": downsample([r for r in rows if r[0] >= now - span], step),
+                "now": current(last)}
+
+
+def downsample(rows, step):
+    """Bucket rows by `step` seconds: [ts, cpu avg, cpu max, pressure % avg, pressure level max, swap MB avg,
+    used MB avg, load1 avg]. A field with no value in the bucket is null."""
+    buckets = {}
+    for r in rows:
+        buckets.setdefault(r[0] - r[0] % step, []).append(r)
+    out = []
+    for b in sorted(buckets):
+        rs = buckets[b]
+
+        def col(i):
+            return [r[i] for r in rs if r[i] is not None]
+
+        def avg(i, nd=1):
+            v = col(i)
+            return round(sum(v) / len(v), nd) if v else None
+        cpu, lvl = col(1), col(3)
+        ts = rs[-1][0] if step <= 60 else b + step // 2
+        out.append([ts, avg(1), max(cpu) if cpu else None, avg(2), max(lvl) if lvl else None, avg(4, 0), avg(5, 0),
+                    avg(6, 2)])
+    return out
+
+
+def current(m):
+    """The latest measurement for the big numbers, and apps now (memory and CPU lists merged per app)."""
+    if not m:
+        return None
+    apps = {}
+    for a in (m.get("mem_top") or []) + (m.get("cpu_top") or []):
+        if isinstance(a, dict) and a.get("app"):
+            apps[str(a["app"])] = {"app": str(a["app"]), "mb": _num(a.get("mb")) or 0, "cpu": _num(a.get("cpu")) or 0,
+                                   "n": _num(a.get("n")) or 0}
+    keys = ("ts", "cpu_pct", "mem_used_mb", "mem_total_mb", "mem_app_mb", "mem_wired_mb", "mem_compressed_mb",
+            "mem_free_pct", "mem_pressure", "swap_used_mb", "swap_total_mb")
+    out = {k: _num(m.get(k)) for k in keys}
+    out["load1"] = _num((m.get("load") or [None])[0])
+    out["apps"] = sorted(apps.values(), key=lambda a: -a["mb"])
+    return out
 
 
 # ---------- web server ----------
@@ -564,6 +708,7 @@ def serve(cfg, mac=None):
     mac = mac or Mac(cfg)
     tok = token(cfg)
     jobs = Jobs()
+    loadlog = LoadLog(cfg["load_log"])
 
     class H(BaseHTTPRequestHandler):
         server_version = "session-park"
@@ -597,6 +742,11 @@ def serve(cfg, mac=None):
                 st = state(cfg, mac)
                 st["job"] = jobs.job
                 return self.send(200, st)
+            if path == "/api/load":
+                if cfg["load_log"] == "off":
+                    return self.send(200, {"available": False})
+                q = dict(x.split("=", 1) for x in self.path.partition("?")[2].split("&") if "=" in x)
+                return self.send(200, loadlog.series(q.get("range", "1h")))
             self.send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -605,12 +755,22 @@ def serve(cfg, mac=None):
                 return self.send(403, {"error": why})
             try:
                 n = min(int(self.headers.get("Content-Length") or 0), 4096)
-                sid = str(json.loads(self.rfile.read(n) or b"{}").get("id") or "")
-            except (ValueError, AttributeError):
+                body = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
                 return self.send(400, {"error": "bad json"})
+            path = self.path.split("?")[0]
+            if path == "/api/settings":
+                try:
+                    out = {k: save_setting(cfg, k, v) for k, v in body.items()}
+                except Refused as e:
+                    return self.send(400, {"error": str(e)})
+                log(cfg, f"settings {out}")
+                return self.send(200, {"ok": True, "settings": {k: cfg.get(k) for k in SETTINGS}})
+            sid = str(body.get("id") or "")
             if not re.fullmatch(r"[0-9a-f-]{36}", sid):
                 return self.send(400, {"error": "bad id"})
-            path = self.path.split("?")[0]
             if path == "/api/close":
                 fn = lambda p: close_session(cfg, mac, sid, p)  # noqa: E731
             elif path == "/api/reopen":

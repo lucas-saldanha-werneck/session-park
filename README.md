@@ -7,8 +7,14 @@ Close the Claude Code sessions you are not using, so they stop holding memory an
 exactly where they were. Made for a small Mac (8 GB) that runs many Claude Code sessions in iTerm2 + tmux, and for
 doing it from the phone.
 
-A page with two lists:
+A page with the Mac's load on top and the session lists below:
 
+- **Mac**: CPU use, memory pressure and swap, with charts for the last 1 h / 24 h / 7 d, and the apps using most
+  memory and CPU right now (all processes of one app summed, so `claude` shows what the sessions cost). Shown only
+  when the [carga-vigia](https://github.com/lucas-saldanha-werneck/mac-remote#carga-vigia-warn-when-the-mac-is-heavy-and-stop-piling-on)
+  log of the mac-remote plugin (0.6.0 or later) exists.
+- **Suggested to close**: open sessions that are idle (not working) for N minutes or more (default 10; the gear
+  icon changes it and saves it in the config file). Busy and protected sessions are never suggested.
 - **Open**: every interactive Claude Code session running inside tmux. **Close** saves the window position and the
   conversation id, ends that Claude cleanly, kills only that tmux session and closes only that iTerm window.
 - **Closed**: **Reopen** opens an iTerm window at the same position and size and runs
@@ -30,6 +36,15 @@ Safety:
 macOS, iTerm2, tmux, Claude Code, `/usr/bin/python3` (Xcode Command Line Tools). No other dependency.
 
 ## Install
+
+As a Claude Code plugin (the skill, so Claude can list, close and reopen sessions for you):
+
+```
+/plugin marketplace add lucas-saldanha-werneck/lucas-tools
+/plugin install session-park@lucas-tools
+```
+
+The command and the page:
 
 ```bash
 git clone https://github.com/lucas-saldanha-werneck/session-park ~/.local/share/session-park-src
@@ -61,11 +76,31 @@ session-park serve           run the page (what the LaunchAgent does)
   "access_emails": ["you@example.com"],
   "protect": ["My main session"],
   "reopen_cmd": "cd {cwd} && claude --resume {id} --remote-control {name} -n {name}",
-  "keep_focus": true
+  "keep_focus": true,
+  "suggest_idle_min": 10,
+  "load_log": "~/Library/Logs/carga-vigia/carga.jsonl"
 }
 ```
 
 `lang`: `en` or `pt`. `keep_focus`: after a reopen, give the focus back to the app that was in front.
+`suggest_idle_min`: minutes idle before a session is suggested for closing (1 to 1440; the page's gear icon writes it).
+`load_log`: the carga-vigia log for the charts; `"off"` hides them.
+
+### What the charts show
+
+All numbers come from carga-vigia, one measurement a minute; 24 h is averaged in 5-minute buckets and 7 d in
+30-minute buckets (the CPU readout also gives the bucket's peak).
+
+- **CPU use**: share of all cores busy since the previous measurement (Mach CPU tick counters), 0 to 100%.
+- **Memory pressure**: 100 minus the free percentage that macOS's `memory_pressure` reports
+  (`kern.memorystatus_level`). The line is colored by the system's pressure level
+  (`kern.memorystatus_vm_pressure_level`): green normal, yellow warning, red critical, like Activity Monitor.
+  The readout also gives memory used = app + wired + compressed (Activity Monitor's "Memory Used").
+- **Swap in use**: `vm.swapusage`.
+- **Apps now**: resident memory (RSS) and `ps` CPU of each app's processes. RSS leaves out compressed and swapped
+  memory, so it is lower than the app's real footprint.
+
+Measurements from carga-vigia before 0.6.0 have no CPU or pressure: those parts of the chart stay empty.
 
 ## Reaching it from the phone
 

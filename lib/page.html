@@ -17,6 +17,12 @@ body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.35 -apple-system,
 header{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}
 h1{font-size:22px;margin:0}
 #upd{margin-left:auto;color:var(--mut);font-size:13px}
+#gear{background:none;border:0;color:var(--mut);padding:6px;margin:-6px -6px -6px 0;cursor:pointer;line-height:0}
+#gear svg{width:22px;height:22px}
+#sets{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0 4px}
+#sets label{display:flex;align-items:center;gap:10px;font-size:15px;flex-wrap:wrap}
+#sets input{font:inherit;width:76px;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx)}
+#sets .row{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
 #upd.warn{color:var(--warn)}
 h2{font-size:15px;font-weight:600;color:var(--mut);margin:22px 0 8px;text-transform:uppercase;letter-spacing:.6px}
 h2 span{opacity:.7;margin-left:4px}
@@ -36,11 +42,62 @@ li .m{flex:1;min-width:0}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);
   background:#2b2e34;color:var(--tx);border-radius:12px;padding:12px 14px;display:none;box-shadow:0 6px 24px #0008;
   max-width:calc(100% - 32px);z-index:2}
+#mac{margin:4px 0 6px}
+.mh{display:flex;align-items:center;gap:10px;margin:14px 0 10px}
+.mh h2{margin:0}
+#mt{color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
+.seg{margin-left:auto;display:flex;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:2px}
+.seg button{font:inherit;font-size:14px;font-weight:600;color:var(--mut);background:none;border:0;border-radius:7px;padding:6px 11px;cursor:pointer}
+.seg button[aria-pressed=true]{background:#2b2e34;color:var(--tx)}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 11px;min-width:0}
+.tl{color:var(--mut);font-size:13px}
+.tv{font-size:26px;font-weight:600;line-height:1.15;margin-top:2px;white-space:nowrap}
+.tv small{font-size:14px;font-weight:500;color:var(--mut);margin-left:2px}
+.ts{color:var(--mut);font-size:12.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-flex;align-items:center;gap:5px;color:var(--tx)}
+.chip i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.chart{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 11px 6px;margin-top:8px}
+.ch{display:flex;align-items:baseline;gap:8px;font-size:14px}
+.ch b{font-weight:600}
+.ch .v{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.chart svg{display:block;width:100%;touch-action:pan-y;margin-top:4px}
+.chart text{fill:var(--mut);font-size:10.5px;font-variant-numeric:tabular-nums}
+.nod{color:var(--mut);font-size:13px;padding:22px 0;text-align:center}
+#apps{margin-top:8px;display:grid;gap:0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 11px}
+.ar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:8px 0;border-top:1px solid var(--line)}
+.ar:first-child{border-top:0}
+.an{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:15px}
+.an span{color:var(--mut);font-weight:400;font-size:13px;margin-left:6px}
+.am{font-size:14px;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.am span{color:var(--mut)}
+.ab{grid-column:1/-1;height:4px;border-radius:2px;background:#26354a;overflow:hidden}
+.ab i{display:block;height:100%;background:#338ced;border-radius:2px}
+.foot{color:var(--mut);font-size:12px;margin-top:6px}
 </style>
 </head>
 <body>
 <div class="wrap">
-<header><h1 id="h"></h1><span id="upd"></span></header>
+<header><h1 id="h"></h1><span id="upd"></span>
+<button id="gear" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
+<form id="sets" hidden><label><span id="s-lbl"></span><input id="s-min" type="number" min="1" max="1440" step="1" inputmode="numeric"><span id="s-unit"></span></label>
+<div class="row"><button type="button" class="btn close" id="s-cancel"></button><button type="submit" class="btn reopen" id="s-save"></button></div></form>
+<section id="mac" hidden>
+<div class="mh"><h2 id="h-mac">Mac</h2><span id="mt"></span>
+ <div class="seg" role="group" id="rng"><button data-r="1h">1 h</button><button data-r="24h">24 h</button><button data-r="7d">7 d</button></div></div>
+<div class="tiles">
+ <div class="tile"><div class="tl">CPU</div><div class="tv" id="t-cpu">–</div><div class="ts" id="s-cpu"></div></div>
+ <div class="tile"><div class="tl" id="l-mem"></div><div class="tv" id="t-mem">–</div><div class="ts" id="s-mem"></div></div>
+ <div class="tile"><div class="tl">Swap</div><div class="tv" id="t-swap">–</div><div class="ts" id="s-swap"></div></div>
+</div>
+<div class="chart"><div class="ch"><b id="c1t"></b><span class="v" id="c1v"></span></div><div id="c1"></div></div>
+<div class="chart"><div class="ch"><b id="c2t"></b><span class="v" id="c2v"></span></div><div id="c2"></div></div>
+<div class="chart"><div class="ch"><b id="c3t"></b><span class="v" id="c3v"></span></div><div id="c3"></div></div>
+<h2 id="h-apps" style="margin-top:18px"></h2>
+<div id="apps"></div>
+<div class="foot" id="foot"></div>
+</section>
+<h2 id="h-suggest"></h2><ul id="suggest"></ul>
 <h2 id="h-open"></h2><ul id="open"></ul>
 <h2 id="h-closed"></h2><ul id="closed"></ul>
 </div>
@@ -51,28 +108,41 @@ const S={
  en:{title:'Sessions',open:'Open',closed:'Closed',close:'Close',reopen:'Reopen',busy:'Working',closing:'Closing…',
   opening:'Reopening…',nopen:'No terminal session open.',nclosed:'Nothing closed.',active:'active',closedAt:'closed',
   ago:'{t} ago',now:'just now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
-  back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',
+  back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',suggest:'Suggested to close',nsuggest:'None idle for {n} min or more.',
+  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',
   err:{busy:'It is working now. Try when it stops.',protected:'This session is protected.',not_found:'Session not found.',
    several_panes:'This tmux session has more than one pane; close it by hand.',already_open:'It is already open.',
    no_folder:'The folder no longer exists.',did_not_start:'The session did not start in 90 s; its window was closed. Try again.',
    job_running:'Another action is running. Wait a moment.',
-   iterm_no_answer:'iTerm did not answer (a permission prompt on the Mac?). Nothing was closed.'}},
+   iterm_no_answer:'iTerm did not answer (a permission prompt on the Mac?). Nothing was closed.',bad_setting:'Use a whole number from 1 to 1440.'}},
  pt:{title:'Sessões',open:'Abertas',closed:'Fechadas',close:'Fechar',reopen:'Religar',busy:'Trabalhando',closing:'Fechando…',
   opening:'Religando…',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
-  back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',
+  back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',suggest:'Sugeridas para fechar',nsuggest:'Nenhuma parada há {n} min ou mais.',
+  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',
   err:{busy:'Está trabalhando agora. Tente quando parar.',protected:'Esta sessão é protegida.',not_found:'Sessão não encontrada.',
    several_panes:'Essa sessão tmux tem mais de um painel; feche à mão.',already_open:'Ela já está aberta.',
    no_folder:'A pasta não existe mais.',did_not_start:'A sessão não subiu em 90 s; a janela foi fechada. Tente de novo.',
    job_running:'Outra ação em andamento. Espere um pouco.',
-   iterm_no_answer:'O iTerm não respondeu (pedido de permissão na tela do Mac?). Nada foi fechado.'}}};
+   iterm_no_answer:'O iTerm não respondeu (pedido de permissão na tela do Mac?). Nada foi fechado.',bad_setting:'Use um número inteiro de 1 a 1440.'}}};
 const L=S[CFG.lang]||S.en;
 document.documentElement.lang=CFG.lang;document.title=L.title;
 const $=id=>document.getElementById(id);
 $('h').textContent=L.title;
-let last=null,lastJob=null,timer=null;
+let last=null,lastJob=null,timer=null,SET={suggest_idle_min:10};
+$('gear').setAttribute('aria-label',L.settings);$('gear').title=L.settings;
+$('s-lbl').textContent=L.sLbl;$('s-unit').textContent=L.sUnit;$('s-save').textContent=L.save;$('s-cancel').textContent=L.cancel;
+$('gear').onclick=()=>{const f=$('sets');f.hidden=!f.hidden;if(!f.hidden){$('s-min').value=SET.suggest_idle_min;$('s-min').focus()}};
+$('s-cancel').onclick=()=>{$('sets').hidden=true};
+$('sets').onsubmit=async e=>{e.preventDefault();const v=Number($('s-min').value);
+ try{const r=await fetch('api/settings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
+  body:JSON.stringify({suggest_idle_min:v})});const j=await r.json().catch(()=>({}));
+  if(!r.ok){toast(errText(j.error||r.status));return}
+  SET=j.settings;$('sets').hidden=true;toast(L.saved);load()}
+ catch(err){toast(L.offline)}};
 function ago(t){if(!t)return'';const s=Date.now()/1000-t;if(s<60)return L.now;const m=Math.round(s/60);
  const x=m<60?m+' '+L.min:(m<2880?Math.round(m/60)+' '+L.h:Math.round(m/1440)+' '+L.d);return L.ago.replace('{t}',x)}
+function dur(s){const m=Math.max(1,Math.round(s/60));return m<60?m+' '+L.min:(m<2880?Math.round(m/60)+' '+L.h:Math.round(m/1440)+' '+L.d)}
 function short(p){return (p||'').replace(/^\/Users\/[^/]+/,'~').replace(/^~\/Library\/CloudStorage\/Dropbox\//,'')}
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',5000)}
 function errText(m){m=String(m||'');return L.err[m]||m}
@@ -81,9 +151,10 @@ function item(s,kind,job){
  const m=document.createElement('div');m.className='m';
  const t=document.createElement('div');t.className='t';
  const c=document.createElement('div');c.className='c';
- if(kind==='open'){li.className=s.status;const d=document.createElement('span');d.className='dot';t.append(d)}
+ if(kind==='open'||kind==='suggest'){li.className=kind==='suggest'?'idle':s.status;const d=document.createElement('span');d.className='dot';t.append(d)}
  t.append(document.createTextNode(s.name||short(s.cwd)));
- c.textContent=(kind==='open'?ago(s.last):L.closedAt+' '+ago(s.closed_at))+' · '+short(s.cwd);
+ c.textContent=(kind==='suggest'?L.idle.replace('{t}',dur(s.idle_s)):kind==='open'?ago(s.last):L.closedAt+' '+ago(s.closed_at))+' · '+short(s.cwd);
+ if(kind==='suggest'){kind='open';s=Object.assign({status:'idle'},s)}
  m.append(t,c);li.append(m);
  const running=job&&job.state==='running';
  const mine=running&&job.id===s.id;
@@ -97,11 +168,13 @@ function item(s,kind,job){
  return li}
 function draw(st){
  const job=st.job;
- for(const k of ['open','closed']){
+ SET=st.settings||SET;
+ for(const k of ['suggest','open','closed']){
+  st[k]=st[k]||[];
   const ul=$(k);ul.textContent='';
   const h=$('h-'+k);h.textContent=L[k];const n=document.createElement('span');n.textContent=st[k].length;h.append(n);
   if(!st[k].length){const p=document.createElement('li');p.className='empty';p.style.background='none';p.style.border='0';
-   p.textContent=k==='open'?L.nopen:L.nclosed;ul.append(p)}
+   p.textContent=k==='open'?L.nopen:(k==='suggest'?L.nsuggest.replace('{n}',SET.suggest_idle_min):L.nclosed);ul.append(p)}
   for(const s of st[k])ul.append(item(s,k,job))}
  // a job that just ended: say how it went, once
  if(job&&job.state!=='running'&&lastJob&&lastJob.state==='running'&&lastJob.id===job.id){
@@ -123,6 +196,116 @@ async function act(a,id){
  load()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 load();
+
+// ---------- Mac load charts ----------
+const M={
+ en:{mem:'Memory',cpuT:'CPU use',memT:'Memory pressure',swapT:'Swap in use',apps:'Now, by app',load:'load {n}',
+  used:'{u} of {t} GB used',of:'of {t} GB',lv:{1:'Normal',2:'Warning',4:'Critical'},nodata:'No data in this period yet.',
+  procs:'{n} proc.',foot:'App memory is resident memory (RSS); compressed and swapped-out memory is not in it.',peak:'peak {n}%'},
+ pt:{mem:'Memória',cpuT:'Uso de CPU',memT:'Pressão de memória',swapT:'Swap em uso',apps:'Agora, por app',load:'carga {n}',
+  used:'{u} de {t} GB em uso',of:'de {t} GB',lv:{1:'Normal',2:'Atenção',4:'Crítica'},nodata:'Ainda sem dados neste período.',
+  procs:'{n} proc.',foot:'Memória por app = memória residente (RSS); não conta o que está comprimido ou no swap.',peak:'pico {n}%'}};
+const K=M[CFG.lang]||M.en;
+const LOC=CFG.lang==='pt'?'pt-BR':'en-US';
+const LVC={1:'#0aac23',2:'#fbb315',4:'#dc3c3d'};
+const nf=(x,d)=>x==null?'–':x.toLocaleString(LOC,{minimumFractionDigits:d||0,maximumFractionDigits:d||0});
+const gb=mb=>mb==null?null:mb/1024;
+let RANGE=localStorage.getItem('sp-range')||'1h',MD=null,mtimer=null;
+$('l-mem').textContent=K.mem;$('c1t').textContent=K.cpuT;$('c2t').textContent=K.memT;$('c3t').textContent=K.swapT;
+$('h-apps').textContent=K.apps;$('foot').textContent=K.foot;
+for(const b of $('rng').children){b.onclick=()=>{RANGE=b.dataset.r;localStorage.setItem('sp-range',RANGE);loadMac()}}
+function hhmm(t,withDay){const d=new Date(t*1000);const o={hour:'2-digit',minute:'2-digit'};
+ if(withDay)return d.toLocaleDateString(LOC,{weekday:'short'}).replace('.','')+' '+d.toLocaleTimeString(LOC,o);
+ return d.toLocaleTimeString(LOC,o)}
+const NS='http://www.w3.org/2000/svg';
+function el(n,a,p){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(p)p.append(e);return e}
+// one small line chart: get(p) -> value or null, color(p) -> stroke color
+const CH=[];
+function chart(box,o){
+ box.textContent='';
+ const pts=MD.points,W=Math.max(200,box.clientWidth),H=o.axis?104:86,R=38,B=o.axis?18:4,T=6;
+ const has=pts.some(p=>o.get(p)!=null);
+ if(!has){const d=document.createElement('div');d.className='nod';d.textContent=K.nodata;box.append(d)}
+ const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,height:H,role:'img','aria-label':o.title});
+ const x=t=>(t-MD.from)/(MD.to-MD.from)*(W-R),y=v=>T+(1-v/o.max)*(H-T-B);
+ for(const g of o.grid){el('line',{x1:0,x2:W-R,y1:y(g),y2:y(g),stroke:'#303030','stroke-width':1},svg);
+  const tx=el('text',{x:W-R+4,y:y(g)+3.5},svg);tx.textContent=o.gfmt(g)}
+ if(o.axis){const n=W<360?3:4;for(let i=0;i<=n;i++){const t=MD.from+(MD.to-MD.from)*i/n;
+  const tx=el('text',{x:x(t),y:H-4,'text-anchor':i===0?'start':(i===n?'end':'middle')},svg);tx.textContent=hhmm(t,MD.range==='7d')}}
+ if(has){
+  const gap=MD.step*2.5,fill=el('g',{},svg),line=el('g',{fill:'none','stroke-width':2,'stroke-linecap':'round','stroke-linejoin':'round'},svg);
+  let prev=null;
+  for(const p of pts){const v=o.get(p);
+   if(v==null){prev=null;continue}
+   if(prev&&p[0]-prev[0]<=gap){const c=o.color(p),x0=x(prev[0]),x1=x(p[0]),y0=y(o.get(prev)),y1=y(v);
+    el('path',{d:`M${x0},${y(0)}L${x0},${y0}L${x1},${y1}L${x1},${y(0)}Z`,fill:c,'fill-opacity':.14},fill);
+    el('path',{d:`M${x0},${y0}L${x1},${y1}`,stroke:c},line)}
+   else el('circle',{cx:x(p[0]),cy:y(v),r:1.5,fill:o.color(p)},line);
+   prev=p}}
+ const hair=el('line',{y1:T,y2:H-B,stroke:'#9c9c9c','stroke-width':1,visibility:'hidden'},svg);
+ const dot=el('circle',{r:4,stroke:'#1b1d21','stroke-width':2,visibility:'hidden'},svg);
+ box.append(svg);
+ const c={svg,x,y,W,R,o,hair,dot};CH.push(c);
+ const near=ev=>{const r=svg.getBoundingClientRect();const t=MD.from+(ev.clientX-r.left)/r.width*W/(W-R)*(MD.to-MD.from);
+  let best=null;for(const p of pts){if(!best||Math.abs(p[0]-t)<Math.abs(best[0]-t))best=p}return best};
+ svg.addEventListener('pointermove',ev=>{const p=near(ev);if(p)hover(p)});
+ svg.addEventListener('pointerdown',ev=>{const p=near(ev);if(p)hover(p)});
+ svg.addEventListener('pointerleave',()=>hover(null));
+}
+function hover(p){
+ for(const c of CH){const v=p&&c.o.get(p);
+  if(p){c.hair.setAttribute('x1',c.x(p[0]));c.hair.setAttribute('x2',c.x(p[0]));c.hair.setAttribute('visibility','visible')}
+  else c.hair.setAttribute('visibility','hidden');
+  if(p&&v!=null){c.dot.setAttribute('cx',c.x(p[0]));c.dot.setAttribute('cy',c.y(v));c.dot.setAttribute('fill',c.o.color(p));c.dot.setAttribute('visibility','visible')}
+  else c.dot.setAttribute('visibility','hidden');
+  $(c.o.vid).textContent=p?c.o.vfmt(p):c.o.now()}
+ $('mt').textContent=p?hhmm(p[0],MD.range!=='1h'):''}
+function drawMac(){
+ const n=MD.now||{},tot=gb(n.mem_total_mb)||8,swt=gb(n.swap_total_mb);
+ $('t-cpu').textContent=n.cpu_pct==null?'–':nf(n.cpu_pct)+'%';
+ $('s-cpu').textContent=n.load1==null?'':K.load.replace('{n}',nf(n.load1,1));
+ const pr=n.mem_free_pct==null?null:100-n.mem_free_pct;
+ $('t-mem').textContent=pr==null?'–':nf(pr)+'%';
+ const sm=$('s-mem');sm.textContent='';
+ if(n.mem_pressure){const ch=document.createElement('span');ch.className='chip';const i=document.createElement('i');
+  i.style.background=LVC[n.mem_pressure]||'#9c9c9c';ch.append(i,document.createTextNode(K.lv[n.mem_pressure]||'?'));sm.append(ch)}
+ $('t-swap').textContent=n.swap_used_mb==null?'–':nf(gb(n.swap_used_mb),1);
+ if(n.swap_used_mb!=null){const s=document.createElement('small');s.textContent='GB';$('t-swap').append(s)}
+ $('s-swap').textContent=swt?K.of.replace('{t}',nf(swt,0)):'';
+ CH.length=0;
+ const swMax=Math.max(swt||0,...MD.points.map(p=>gb(p[5])||0),1);
+ chart($('c1'),{title:K.cpuT,vid:'c1v',max:100,grid:[0,50,100],gfmt:g=>g+'%',get:p=>p[1],color:()=>'#338ced',
+  vfmt:p=>p[1]==null?'–':nf(p[1])+'%'+(MD.step>60&&p[2]!=null?' · '+K.peak.replace('{n}',nf(p[2])):''),
+  now:()=>n.cpu_pct==null?'':nf(n.cpu_pct)+'%'});
+ chart($('c2'),{title:K.memT,vid:'c2v',max:100,grid:[0,50,100],gfmt:g=>g+'%',get:p=>p[3],color:p=>LVC[p[4]]||'#9c9c9c',
+  vfmt:p=>p[3]==null?'–':nf(p[3])+'% · '+(K.lv[p[4]]||'')+(p[6]!=null?' · '+nf(gb(p[6]),1)+' GB':''),
+  now:()=>n.mem_used_mb==null?'':K.used.replace('{u}',nf(gb(n.mem_used_mb),1)).replace('{t}',nf(tot,0))});
+ const sg=swMax>4?[0,Math.round(swMax/2),Math.floor(swMax)]:[0,Math.floor(swMax)];
+ chart($('c3'),{title:K.swapT,vid:'c3v',max:swMax,grid:sg,gfmt:g=>g+' GB',get:p=>gb(p[5]),color:()=>'#338ced',axis:true,
+  vfmt:p=>p[5]==null?'–':nf(gb(p[5]),1)+' GB',now:()=>n.swap_used_mb==null?'':nf(gb(n.swap_used_mb),1)+' GB'});
+ hover(null);
+ const box=$('apps');box.textContent='';
+ for(const a of (n.apps||[]).slice(0,6)){
+  const r=document.createElement('div');r.className='ar';
+  const nm=document.createElement('div');nm.className='an';nm.textContent=a.app;
+  if(a.n>1){const s=document.createElement('span');s.textContent=K.procs.replace('{n}',a.n);nm.append(s)}
+  const mm=document.createElement('div');mm.className='am';
+  mm.append(document.createTextNode(a.mb>=1024?nf(a.mb/1024,1)+' GB':nf(a.mb)+' MB'));
+  const cs=document.createElement('span');cs.textContent=' · '+nf(a.cpu)+'% CPU';mm.append(cs);
+  const bar=document.createElement('div');bar.className='ab';const bi=document.createElement('i');
+  bi.style.width=Math.min(100,a.mb/(tot*1024)*100).toFixed(1)+'%';bar.append(bi);
+  r.append(nm,mm,bar);box.append(r)}
+}
+async function loadMac(){
+ for(const b of $('rng').children)b.setAttribute('aria-pressed',b.dataset.r===RANGE);
+ clearTimeout(mtimer);mtimer=setTimeout(loadMac,60000);
+ try{const r=await fetch('api/load?range='+RANGE,{cache:'no-store'});if(!r.ok)throw 0;const d=await r.json();
+  if(!d.available){$('mac').hidden=true;return}
+  MD=d;$('mac').hidden=false;drawMac()}
+ catch(e){}}
+let rz=null;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>MD&&drawMac(),150)});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadMac()});
+loadMac();
 </script>
 </body>
 </html>
