@@ -59,6 +59,19 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 #mbody pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.4 ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}
 #mfoot{display:flex;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
 #mfoot .btn{flex:1;min-width:120px}
+.tabs{display:flex;gap:6px;margin:6px 0 4px}
+.tabs button{font:inherit;font-size:15px;font-weight:600;color:var(--mut);background:none;border:1px solid var(--line);border-radius:999px;padding:7px 16px;cursor:pointer}
+.tabs button[aria-selected=true]{background:#2b2e34;color:var(--tx);border-color:#2b2e34}
+.af{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0 6px}
+.af input[type=search],.af select{font:inherit;font-size:16px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);min-width:0;width:100%}
+.af select{grid-column:1/-1}
+.af label{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:14px;white-space:nowrap}
+#all-st{color:var(--mut);font-size:13px;margin:4px 2px 8px}
+#all li{cursor:pointer}
+#all li.robot .t{color:var(--mut)}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:2px;background:#2b2e34;color:var(--mut)}
+.tag.on{background:#0aac23;color:#fff}
+#all-more{height:40px}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);
   background:#2b2e34;color:var(--tx);border-radius:12px;padding:12px 14px;display:none;box-shadow:0 6px 24px #0008;
   max-width:calc(100% - 32px);z-index:2}
@@ -100,8 +113,10 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 <div class="wrap">
 <header><h1 id="h"></h1><span id="upd"></span>
 <button id="gear" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
+<div class="tabs" role="tablist"><button type="button" role="tab" id="t-main" aria-selected="true"></button><button type="button" role="tab" id="t-all" aria-selected="false"></button></div>
 <form id="sets" hidden><label><span id="s-lbl"></span><input id="s-min" type="number" min="1" max="1440" step="1" inputmode="numeric"><span id="s-unit"></span></label>
 <div class="row"><button type="button" class="btn close" id="s-cancel"></button><button type="submit" class="btn reopen" id="s-save"></button></div></form>
+<div id="v-main">
 <section id="mac" hidden>
 <div class="mh"><h2 id="h-mac">Mac</h2><span id="mt"></span>
  <div class="seg" role="group" id="rng"><button data-r="1h">1 h</button><button data-r="24h">24 h</button><button data-r="7d">7 d</button></div></div>
@@ -123,6 +138,12 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 <div id="bulk"><button type="button" class="btn" id="b-closeall"></button><button type="button" class="btn" id="b-reopenall"></button>
 <button type="button" class="btn" id="b-update" hidden></button><div id="bulk-st" role="status"></div><button type="button" class="btn close" id="b-stop" hidden></button></div>
 </div>
+<div id="v-all" hidden>
+<div class="af"><input type="search" id="a-q" autocomplete="off"><label><input type="checkbox" id="a-rob"><span id="a-robl"></span></label>
+<select id="a-folder"></select></div>
+<div id="all-st"></div><ul id="all"></ul><div id="all-more"></div>
+</div>
+</div>
 <div id="toast" role="status"></div>
 <div id="modal" role="dialog" aria-modal="true"><div id="mbox"><div id="mhead"></div><div id="mbody"></div><div id="mfoot"></div></div></div>
 <script>
@@ -132,7 +153,10 @@ const S={
   opening:'Reopening…',nopen:'No terminal session open.',nclosed:'Nothing closed.',active:'active',closedAt:'closed',
   ago:'{t} ago',now:'just now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
   back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',suggest:'Suggested to close',nsuggest:'None idle for {n} min or more.',
-  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',closeAll:'Close all',reopenAll:'Reopen closed',update:'Check and update Claude Code',cancel2:'Cancel',
+  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',tabMain:'Sessions',tabAll:'All',search:'Search title, folder or first prompt',allFolders:'All folders',
+  rootFolder:'(top folder)',showRobots:'show robots',nAll:'{n} conversations',nHidden:'{n} robots hidden',indexing:'indexing {d}/{t}',
+  openQ:'Open "{x}" in a new terminal window?',openBtn:'Open',isOpen:'open',isRunning:'running elsewhere',prompts:'{n} prompts',
+  stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',closeAll:'Close all',reopenAll:'Reopen closed',update:'Check and update Claude Code',cancel2:'Cancel',
   closeAllQ:'Close {n} sessions? Each one is saved first and can be reopened.',nothing:'Nothing to do.',
   runningQ:'{x} is working now. Stop it anyway?',runningQn:'These are working now: {x}. Stop them anyway?',
   allAnyway:'Close all anyway',onlyIdle:'Only the idle ones',stopAnyway:'Stop and close',
@@ -154,7 +178,10 @@ const S={
   opening:'Religando…',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
   back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',suggest:'Sugeridas para fechar',nsuggest:'Nenhuma parada há {n} min ou mais.',
-  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',update:'Check and Update CC',cancel2:'Cancelar',
+  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',tabMain:'Sessões',tabAll:'Todas',search:'Buscar título, pasta ou 1º prompt',allFolders:'Todas as pastas',
+  rootFolder:'(pasta raiz)',showRobots:'mostrar robôs',nAll:'{n} conversas',nHidden:'{n} robôs escondidos',indexing:'indexando {d}/{t}',
+  openQ:'Abrir "{x}" num terminal novo?',openBtn:'Abrir',isOpen:'aberta',isRunning:'rodando em outro lugar',prompts:'{n} prompts',
+  stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',update:'Check and Update CC',cancel2:'Cancelar',
   closeAllQ:'Fechar {n} sessões? Cada uma é salva antes e pode ser religada.',nothing:'Nada a fazer.',
   runningQ:'{x} está rodando. Parar mesmo assim?',runningQn:'Estão rodando: {x}. Parar mesmo assim?',
   allAnyway:'Fechar todas mesmo assim',onlyIdle:'Só as paradas',stopAnyway:'Parar e fechar',
@@ -329,6 +356,49 @@ async function pollUpdate(gen){if(!UPOLL||gen!==UGEN)return;
   else nodes.unshift(para((u.rc===0?L.updDone.replace('{v}',u.new_version||'?'):L.updFail.replace('{rc}',u.rc))+(u.dry_run?' '+L.dry:'')));
   modal(L.update,nodes,btns,true);const mb=$('mbody');mb.scrollTop=0;return}
  modal(L.update,nodes,[{t:L.close2}],true)}
+// ---------- "All" tab ----------
+const A={offset:0,total:0,busy:false,folder:'',q:'',robots:false,foldersSet:false};
+$('t-main').textContent=L.tabMain;$('t-all').textContent=L.tabAll;$('a-q').placeholder=L.search;$('a-robl').textContent=L.showRobots;
+function tab(which){const all=which==='all';$('v-main').hidden=all;$('v-all').hidden=!all;
+ $('t-main').setAttribute('aria-selected',!all);$('t-all').setAttribute('aria-selected',all);
+ localStorage.setItem('sp-tab',which);if(all)allLoad(true)}
+$('t-main').onclick=()=>tab('main');$('t-all').onclick=()=>tab('all');
+let aq=null;$('a-q').oninput=()=>{clearTimeout(aq);aq=setTimeout(()=>{A.q=$('a-q').value;allLoad(true)},250)};
+$('a-rob').onchange=()=>{A.robots=$('a-rob').checked;allLoad(true)};
+$('a-folder').onchange=()=>{A.folder=$('a-folder').value;allLoad(true)};
+async function allLoad(reset){
+ if(A.busy&&!reset)return;A.busy=true;
+ if(reset){A.offset=0;$('all').textContent=''}
+ const qs=new URLSearchParams({q:A.q,folder:A.folder,robots:A.robots?'1':'0',offset:A.offset,limit:50});
+ try{const r=await fetch('api/all?'+qs,{cache:'no-store'});const d=await r.json();
+  if(!A.foldersSet||reset){const sel=$('a-folder');const cur=A.folder;sel.textContent='';
+   const o=document.createElement('option');o.value='';o.textContent=L.allFolders;sel.append(o);
+   for(const [f,n] of d.folders){const x=document.createElement('option');x.value=f;x.textContent=(f||L.rootFolder)+' ('+n+')';sel.append(x)}
+   sel.value=cur;A.foldersSet=true}
+  A.total=d.total;
+  let st=L.nAll.replace('{n}',d.total);if(!A.robots&&d.hidden_robots)st+=' · '+L.nHidden.replace('{n}',d.hidden_robots);
+  if(d.indexing&&d.indexing.running)st+=' · '+L.indexing.replace('{d}',d.indexing.done).replace('{t}',d.indexing.total);
+  $('all-st').textContent=st;
+  for(const it of d.items)$('all').append(allItem(it));
+  A.offset+=d.items.length;
+  if(d.indexing&&d.indexing.running&&reset)setTimeout(()=>{if(!$('v-all').hidden&&A.offset<=50)allLoad(true)},4000)}
+ catch(e){$('all-st').textContent=L.offline}
+ A.busy=false}
+function allItem(it){
+ const li=document.createElement('li');if(it.robot)li.className='robot';
+ const m=document.createElement(it.open&&it.rc_url?'a':'div');m.className='m';if(it.open&&it.rc_url)m.href=it.rc_url;
+ const t=document.createElement('div');t.className='t';t.textContent=it.title||it.id.slice(0,8);
+ if(it.open){const g=document.createElement('span');g.className='tag on';g.textContent=L.isOpen;t.append(g)}
+ else if(it.running){const g=document.createElement('span');g.className='tag';g.textContent=L.isRunning;t.append(g)}
+ if(it.robot){const g=document.createElement('span');g.className='tag';g.textContent=it.robot;t.append(g)}
+ const c=document.createElement('div');c.className='c';
+ c.textContent=ago(it.last)+' · '+(it.folder||L.rootFolder)+' · '+L.prompts.replace('{n}',it.prompts);
+ m.append(t,c);li.append(m);
+ if(!it.open&&!it.running)li.onclick=()=>modal(L.tabAll,[para(L.openQ.replace('{x}',it.title||it.id.slice(0,8)))],
+  [{t:L.cancel2},{t:L.openBtn,c:'reopen',f:async()=>{try{await post('api/resume',{id:it.id});lastJob={state:'running',id:it.id};toast(L.opening)}catch(e){toast(errText(e.message))}load()}}]);
+ return li}
+new IntersectionObserver(es=>{if(es[0].isIntersecting&&!$('v-all').hidden&&A.offset<A.total)allLoad(false)}).observe($('all-more'));
+if(localStorage.getItem('sp-tab')==='all')tab('all');
 async function startUpdate(force){try{await post('api/update/apply',{force,target:UTARGET})}catch(e){toast(errText(e.message));return}UPOLL=true;pollUpdate(++UGEN)}
 
 // ---------- Mac load charts ----------

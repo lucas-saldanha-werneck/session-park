@@ -8,14 +8,14 @@ Control (the user's `claude` command creates the tmux session, as when they open
 
 Python 3.9+ standard library only (macOS ships 3.9 as /usr/bin/python3).
 """
-import json, math, os, re, secrets, shlex, signal, subprocess, sys, tempfile, threading, time
+import json, math, os, re, secrets, shlex, signal, subprocess, sys, tempfile, threading, time, urllib.parse
 
 HOME = os.path.expanduser("~")
 # One writer at a time for the state and config files and for keys typed into a pane (the server is threaded).
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -50,6 +50,12 @@ DEFAULTS = {
     "update_dry_args": [],
     "update_dry_run": False,
     "classify_cmd": "claude",
+    # "All" tab: every conversation whose folder is inside this one ("" = your home folder).
+    "all_root": "",
+    # Conversations whose first typed prompt starts with one of these are robots (tests, pipelines).
+    "robot_prompts": [],
+    # Prompts typed by automation into a person's session (e.g. an auto-resume hook): never used as the title.
+    "auto_prompts": [],
 }
 
 # Settings the page may change (written back to the config file): key -> (min, max)
@@ -566,13 +572,22 @@ def reopen_cmd(cfg, e):
     return cfg["reopen_cmd"].format(cwd=q(e["cwd"]), id=q(e["id"]), name=q(e.get("name") or os.path.basename(e["cwd"])))
 
 
-def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90):
+def running_ids(cfg, mac):
+    """Conversation ids with a live Claude process of any kind (terminal, desktop app, background)."""
+    return {d.get("sessionId") for d in session_files(cfg) if isinstance(d.get("pid"), int) and mac.alive(d["pid"])}
+
+
+def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90, entry=None):
+    """Reopen a closed session, or (entry given) resume any conversation in a new window the same way."""
     items = load_closed(cfg)
-    e = next((x for x in items if x["id"] == sid), None)
+    e = entry or next((x for x in items if x["id"] == sid), None)
     if not e:
         raise Refused("not_found")
     if any(s["id"] == sid for s in open_sessions(cfg, mac)):
-        save_closed(cfg, [x for x in items if x["id"] != sid])
+        if not entry:
+            save_closed(cfg, [x for x in items if x["id"] != sid])
+        raise Refused("already_open")
+    if entry and sid in running_ids(cfg, mac):
         raise Refused("already_open")
     if not os.path.isdir(e["cwd"]):
         raise Refused("no_folder")
@@ -587,7 +602,7 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90):
     progress("opening")
     t0 = mac.now()
     front = mac.front_app() if cfg.get("keep_focus", True) else None
-    r = mac.osa(NEW_WINDOW_OSA.format(bounds=bline, cmd=as_str(reopen_cmd(cfg, e))))
+    r = mac.osa(NEW_WINDOW_OSA.format(bounds=bline, cmd=as_str(reopen_cmd(cfg, e))), 60)  # iTerm can take 20 s+ on a loaded Mac
     # A new iTerm window brings iTerm to the front; give the focus back to the app the user (or another
     # automation) was in, so a reopen from the phone does not take keystrokes away from it.
     if front and front != ITERM_ID:
@@ -837,6 +852,278 @@ def current(m):
     out["load1"] = _load1(m)
     out["apps"] = sorted(apps.values(), key=lambda a: -a["mb"])
     return out
+
+
+# ---------- "All" tab: every conversation under one folder ----------
+
+AGENDA_NAME = re.compile(r"^claude-[\w.-]+-\d{1,2}-\d{1,2}-\d+$")
+HEAD = TAIL = 256 * 1024
+INDEX_V = 2
+
+
+def project_dir_name(path):
+    """Claude Code's folder name for a project path (every character other than a letter or digit becomes -)."""
+    return re.sub(r"[^A-Za-z0-9]", "-", path)
+
+
+def human_text(m, strict=True):
+    """The text of a prompt the person typed, or "" (tool results, meta lines, command wrappers). strict: also
+    "" for a prompt an SDK caller sent (turnOrigin "sdk" with no human origin), as in `claude -p` runs."""
+    if m.get("type") != "user" or m.get("isMeta") or m.get("isSidechain"):
+        return ""
+    if strict and m.get("turnOrigin") == "sdk" and not m.get("origin"):
+        return ""
+    c = (m.get("message") or {}).get("content")
+    if isinstance(c, list):
+        if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+            return ""
+        c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    if not isinstance(c, str):
+        return ""
+    t = c.strip()
+    if not t or t.startswith(("<local-command", "<command-", "<system-reminder", "<bash-", "Caveat:", "<task-notification")):
+        return ""
+    return t
+
+
+def _lines(data):
+    for line in data.split(b"\n"):
+        if line.startswith(b"{"):
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue
+
+
+def count_prompts(data):
+    """Prompts typed by a person in a chunk of transcript lines (bytes test first, JSON only for candidates)."""
+    n = 0
+    for line in data.split(b"\n"):
+        if (b'"type":"user"' in line or b'"type": "user"' in line) and b'"tool_use_id"' not in line \
+                and b'"isMeta":true' not in line:
+            try:
+                if human_text(json.loads(line)):
+                    n += 1
+            except ValueError:
+                pass
+    return n
+
+
+def index_file(path, old=None):
+    """One transcript -> its index row. `old` (same file, smaller) lets it read only the appended part."""
+    st = os.stat(path)
+    row = {"size": st.st_size, "mtime": st.st_mtime}
+    with open(path, "rb") as f:
+        head = f.read(HEAD)
+        if st.st_size > HEAD + TAIL:
+            f.seek(st.st_size - TAIL)
+            tail = f.read()
+        else:
+            tail = head + f.read()
+        cwd = entry = first = ""
+        typed = []
+        side = False
+        for m in _lines(head[:head.rfind(b"\n") + 1]):
+            cwd = cwd or m.get("cwd") or ""
+            entry = entry or m.get("entrypoint") or ""
+            side = side or bool(m.get("isSidechain"))
+            first = first or human_text(m, strict=False)
+            t = human_text(m)
+            if t and len(typed) < 3:
+                typed.append(t[:200])
+            if cwd and entry and first and len(typed) >= 3:
+                break
+        title = agent = ""
+        last_ts = ""
+        for m in _lines(tail[tail.find(b"\n") + 1:] if st.st_size > HEAD + TAIL else tail):
+            if m.get("type") == "custom-title" and m.get("customTitle"):
+                title = str(m["customTitle"])
+            elif m.get("type") == "agent-name" and m.get("agentName"):
+                agent = str(m["agentName"])
+            if isinstance(m.get("timestamp"), str):
+                last_ts = m["timestamp"]
+        # prompts: count only what was appended since the last index of this file
+        start, prompts = (old["offset"], old["prompts"]) if old and old.get("offset", 0) <= st.st_size else (0, 0)
+        f.seek(start)
+        while True:
+            chunk = f.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            cut = chunk.rfind(b"\n") + 1
+            if cut == 0 and len(chunk) < 4 * 1024 * 1024:
+                break
+            if cut == 0:
+                cut = len(chunk)
+            prompts += count_prompts(chunk[:cut])
+            start += cut
+            f.seek(start)
+    row.update(cwd=cwd, entrypoint=entry, sidechain=side, first=first[:300], typed=typed, title=title, agent=agent,
+               last=last_ts, prompts=prompts, offset=start)
+    return row
+
+
+def robot_reason(r, cfg=None):
+    """Why a conversation looks like a robot's, or "" for a person's."""
+    if r.get("entrypoint", "").startswith("sdk"):
+        return "headless (" + r["entrypoint"] + ")"
+    t0 = (r.get("typed") or [""])[0]
+    for pre in (cfg or {}).get("robot_prompts") or []:
+        if pre and t0.startswith(pre):
+            return "robot prompt"
+    for name in (r.get("title"), r.get("agent")):
+        if name and AGENDA_NAME.match(name):
+            return "scheduled (" + name + ")"
+    if r.get("sidechain"):
+        return "subagent"
+    if r.get("prompts", 0) == 0:
+        return "no prompt typed"
+    return ""
+
+
+def _ts(iso):
+    try:
+        return time.mktime(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+    except (ValueError, TypeError):
+        return 0
+
+
+class AllIndex:
+    """Index of every transcript under all_root, kept in state_dir/all-index.json (keyed by path, size and mtime).
+    A background thread refreshes it; requests read what is there."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        root = os.path.expanduser(cfg.get("all_root") or HOME)
+        self.root = root.rstrip("/")
+        self.prefix = project_dir_name(self.root)
+        self.path = os.path.join(cfg["state_dir"], "all-index.json")
+        saved = load_json_file(self.path) or {}
+        self.rows = saved.get("rows", {}) if saved.get("v") == INDEX_V else {}
+        self.lock = threading.Lock()
+        self.progress = {"done": 0, "total": 0, "running": False}
+        self.scanned = 0
+
+    def files(self):
+        base = os.path.join(self.cfg["claude_dir"], "projects")
+        out = []
+        try:
+            dirs = [d for d in os.listdir(base) if d == self.prefix or d.startswith(self.prefix + "-")]
+        except OSError:
+            return out
+        for d in dirs:
+            try:
+                for n in os.listdir(os.path.join(base, d)):
+                    if n.endswith(".jsonl") and re.fullmatch(r"[0-9a-f-]{36}\.jsonl", n):
+                        out.append(os.path.join(base, d, n))
+            except OSError:
+                continue
+        return out
+
+    def refresh(self, nice=True):
+        """Index new and changed files (a no-op when nothing changed)."""
+        with self.lock:
+            if self.progress["running"]:
+                return
+            self.progress["running"] = True
+        try:
+            if nice:
+                try:
+                    os.nice(0)
+                except OSError:
+                    pass
+            files = self.files()
+            todo = []
+            for f in files:
+                try:
+                    st = os.stat(f)
+                except OSError:
+                    continue
+                r = self.rows.get(f)
+                if not r or r["size"] != st.st_size or r["mtime"] != st.st_mtime:
+                    todo.append(f)
+            self.progress.update(done=0, total=len(todo))
+            dirty = 0
+            for f in todo:
+                old = self.rows.get(f)
+                try:
+                    self.rows[f] = index_file(f, old if old and old["size"] <= os.path.getsize(f) else None)
+                except OSError:
+                    pass
+                self.progress["done"] += 1
+                dirty += 1
+                if dirty >= 200:
+                    self.save()
+                    dirty = 0
+            for f in [f for f in self.rows if f not in set(files)]:
+                del self.rows[f]
+            if todo:
+                self.save()
+            self.scanned = time.time()
+        finally:
+            self.progress["running"] = False
+
+    def refresh_soon(self):
+        if not self.progress["running"] and time.time() - self.scanned > 30:
+            threading.Thread(target=self.refresh, daemon=True).start()
+
+    def save(self):
+        os.makedirs(self.cfg["state_dir"], exist_ok=True)
+        with LOCK:
+            write_json(self.path, {"v": INDEX_V, "rows": dict(self.rows)})
+
+    def query(self, q="", folder="", robots=False, offset=0, limit=50, open_ids=None, running=None):
+        open_ids, running = open_ids or {}, running or set()
+        items, folders, hidden = [], {}, 0
+        ql = q.lower().strip()
+        for path, r in list(self.rows.items()):
+            sid = os.path.basename(path)[:-6]
+            rel = os.path.relpath(r["cwd"], self.root) if r.get("cwd", "").startswith(self.root) else (r.get("cwd") or "?")
+            rel = "" if rel == "." else rel
+            folders[rel] = folders.get(rel, 0) + 1
+            robot = robot_reason(r, self.cfg)
+            if robot and not robots:
+                hidden += 1
+                continue
+            if folder and rel != folder:
+                continue
+            title = r.get("title") or r.get("agent") or title_from_prompts(r, self.cfg)
+            if ql and ql not in (title + " " + rel + " " + (r.get("first") or "")).lower():
+                continue
+            items.append({"id": sid, "title": title[:120], "folder": rel, "cwd": r.get("cwd"), "prompts": r.get("prompts", 0),
+                          "last": _ts(r.get("last")) or r.get("mtime"), "robot": robot,
+                          "open": sid in open_ids, "rc_url": open_ids.get(sid, ""), "running": sid in running})
+        items.sort(key=lambda x: -(x["last"] or 0))
+        return {"total": len(items), "hidden_robots": hidden, "items": items[offset:offset + limit],
+                "folders": sorted(folders.items()), "indexing": dict(self.progress), "root": self.root}
+
+
+def title_from_prompts(r, cfg):
+    auto = [a for a in cfg.get("auto_prompts") or [] if a]
+    for t in r.get("typed") or []:
+        if not any(t.startswith(a) for a in auto):
+            return " ".join(t.split())
+    return " ".join((r.get("first") or "").split())
+
+
+def load_json_file(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def resume_any(cfg, mac, idx, sid, progress=lambda m: None):
+    """Open any indexed conversation in a new terminal window (same way as Reopen)."""
+    r = next((v for k, v in idx.rows.items() if os.path.basename(k)[:-6] == sid), None)
+    if not r or not r.get("cwd"):
+        raise Refused("not_found")
+    raw = r.get("title") or r.get("agent") or os.path.basename(r["cwd"]) or "session"
+    try:
+        name = clean_name(raw.lstrip("-")[:60])
+    except Refused:
+        name = os.path.basename(r["cwd"]) or "session"
+    return reopen_session(cfg, mac, sid, progress, entry={"id": sid, "name": name, "cwd": r["cwd"], "bounds": None})
 
 
 # ---------- check and update Claude Code ----------
@@ -1107,6 +1394,8 @@ def serve(cfg, mac=None):
     jobs = Jobs()
     loadlog = LoadLog(cfg["load_log"])
     updater = Updater(cfg)
+    allidx = AllIndex(cfg)
+    allidx.refresh_soon()
 
     class H(BaseHTTPRequestHandler):
         server_version = "session-park"
@@ -1140,6 +1429,17 @@ def serve(cfg, mac=None):
                 st = state(cfg, mac)
                 st["job"] = jobs.job
                 return self.send(200, st)
+            if path == "/api/all":
+                q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                g = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
+                allidx.refresh_soon()
+                opened = {s["id"]: s["rc_url"] for s in open_sessions(cfg, mac)}
+                try:
+                    off, lim = max(0, int(g("offset", "0"))), min(200, max(1, int(g("limit", "50"))))
+                except ValueError:
+                    return self.send(400, {"error": "bad paging"})
+                return self.send(200, allidx.query(g("q")[:200], g("folder")[:500], g("robots") == "1", off, lim,
+                                                   opened, running_ids(cfg, mac)))
             if path == "/api/update":
                 return self.send(200, dict(updater.info, available=updater.available()))
             if path == "/api/load":
@@ -1182,6 +1482,13 @@ def serve(cfg, mac=None):
                 except Refused as e:
                     return self.send(409, {"error": str(e)})
                 return self.send(202 if ok else 409, {"ok": ok} if ok else {"error": "job_running"})
+            if path == "/api/resume":
+                sid = str(body.get("id") or "")
+                if not re.fullmatch(r"[0-9a-f-]{36}", sid):
+                    return self.send(400, {"error": "bad id"})
+                if not jobs.start("resume", sid, lambda p: resume_any(cfg, mac, allidx, sid, p)):
+                    return self.send(409, {"error": "job_running"})
+                return self.send(202, {"ok": True})
             if path in ("/api/close_all", "/api/reopen_all"):
                 mode = body.get("mode")
                 if path == "/api/close_all" and mode == "check":

@@ -25,6 +25,15 @@ A page with the Mac's load on top and the session lists below:
   `claude --resume <id> --remote-control <name>`, so the conversation comes back and the session shows up again in the
   Claude app (Remote Control).
 
+A second tab, **All**, lists every Claude Code conversation whose folder is inside `all_root` (default: your home
+folder): title (its `/rename` name, or the first prompt you typed), folder, last activity and how many prompts you
+typed. Search, folder filter, 50 at a time with endless scroll. Tap one to resume it in a new terminal window, the same
+way as Reopen; an open one links to its Remote Control page instead, and one running elsewhere (desktop app,
+background) cannot be opened twice. Robots are hidden unless "show robots" is on: headless runs (`claude -p`, entrypoint
+`sdk-*`), prompts sent by an SDK caller, subagent files, conversations with no prompt typed by a person, and those whose
+first prompt starts with one of `robot_prompts`. The index (`all-index.json` in the state folder) reads only the start
+and end of each transcript plus the new bytes since the last look, keyed by size and modification time.
+
 At the bottom:
 
 - **Close all**: closes every open, unprotected session, each saved first. When some are working, it asks: close all
@@ -102,6 +111,9 @@ session-park serve           run the page (what the LaunchAgent does)
   "update_dry_args": [],
   "update_dry_run": false,
   "classify_cmd": "claude",
+  "all_root": "~/Projects",
+  "robot_prompts": [],
+  "auto_prompts": [],
   "load_log": "~/Library/Logs/carga-vigia/carga.jsonl"
 }
 ```
@@ -114,6 +126,8 @@ session-park serve           run the page (what the LaunchAgent does)
 "Update anyway", `update_dry_args` when `update_dry_run` is true (for testing). `classify_cmd`: a `claude`-like
 command run with `-p` to sort the changelog (empty shows the raw report). `update_check`: path of the update-check
 script (default: the newest one in the plugin cache).
+`all_root`: the folder whose conversations the All tab lists. `robot_prompts`: first-prompt prefixes that mark a
+robot. `auto_prompts`: prefixes of prompts typed by automation (for example an auto-resume hook), never used as a title.
 
 ### What the charts show
 
