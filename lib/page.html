@@ -55,7 +55,8 @@ const S={
   err:{busy:'It is working now. Try when it stops.',protected:'This session is protected.',not_found:'Session not found.',
    several_panes:'This tmux session has more than one pane; close it by hand.',already_open:'It is already open.',
    no_folder:'The folder no longer exists.',did_not_start:'The session did not start in 90 s; its window was closed. Try again.',
-   job_running:'Another action is running. Wait a moment.'}},
+   job_running:'Another action is running. Wait a moment.',
+   iterm_no_answer:'iTerm did not answer (a permission prompt on the Mac?). Nothing was closed.'}},
  pt:{title:'Sessões',open:'Abertas',closed:'Fechadas',close:'Fechar',reopen:'Religar',busy:'Trabalhando',closing:'Fechando…',
   opening:'Religando…',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
@@ -63,7 +64,8 @@ const S={
   err:{busy:'Está trabalhando agora. Tente quando parar.',protected:'Esta sessão é protegida.',not_found:'Sessão não encontrada.',
    several_panes:'Essa sessão tmux tem mais de um painel; feche à mão.',already_open:'Ela já está aberta.',
    no_folder:'A pasta não existe mais.',did_not_start:'A sessão não subiu em 90 s; a janela foi fechada. Tente de novo.',
-   job_running:'Outra ação em andamento. Espere um pouco.'}}};
+   job_running:'Outra ação em andamento. Espere um pouco.',
+   iterm_no_answer:'O iTerm não respondeu (pedido de permissão na tela do Mac?). Nada foi fechado.'}}};
 const L=S[CFG.lang]||S.en;
 document.documentElement.lang=CFG.lang;document.title=L.title;
 const $=id=>document.getElementById(id);
