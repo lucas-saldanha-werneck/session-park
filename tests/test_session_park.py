@@ -431,9 +431,36 @@ class TestBulkAndResume(Base):
         self.assertEqual(res["failed"][0]["error"], "iterm_no_answer")
         self.assertEqual(sp.load_closed(self.cfg), [])
 
+    def test_single_close_has_no_batch(self):
+        sp.close_session(self.cfg, self.mac, SID)
+        self.assertNotIn("batch", sp.load_closed(self.cfg)[0])
+
+    def test_close_all_stamps_a_batch(self):
+        self.assertEqual(len(sp.close_all(self.cfg, self.mac, "all", [SID])["closed"]), 1)
+        self.assertIsNotNone(sp.load_closed(self.cfg)[0].get("batch"))
+
+    def test_reopen_all_only_reopens_the_newest_batch(self):
+        sp.save_closed(self.cfg, [
+            {"id": SID2, "name": "old", "cwd": "/no/such/folder", "closed_at": 1, "batch": 1},
+            {"id": "c" * 8 + SID[8:], "name": "alone", "cwd": "/no/such/folder", "closed_at": 3},
+            {"id": SID, "name": "Proj", "cwd": self.tmp, "closed_at": 2, "batch": 2}])
+        self.mac.sessions.discard("t1")
+        self.mac.alive_pids -= {200}
+        self.mac.on_open = self.started()
+        res = sp.reopen_all(self.cfg, self.mac)
+        self.assertEqual(([r["id"] for r in res["reopened"]], res["failed"]), ([SID], []))
+        self.assertEqual(sorted(e["name"] for e in sp.load_closed(self.cfg)), ["alone", "old"])
+
+    def test_reopen_all_with_no_batch_does_nothing(self):
+        sp.save_closed(self.cfg, [{"id": SID, "name": "Proj", "cwd": self.tmp, "closed_at": 2}])
+        res = sp.reopen_all(self.cfg, self.mac)
+        self.assertEqual((res["reopened"], res["failed"], res["message"]), ([], [], "nothing_from_close_all"))
+        self.assertEqual(len(sp.load_closed(self.cfg)), 1)
+        self.assertEqual(sp.reopen_all(self.cfg, self.mac)["reopened"], [])
+
     def test_reopen_all_goes_on_after_a_failure(self):
-        sp.save_closed(self.cfg, [{"id": SID2, "name": "gone", "cwd": "/no/such/folder", "closed_at": 1},
-                                  {"id": SID, "name": "Proj", "cwd": self.tmp, "closed_at": 2}])
+        sp.save_closed(self.cfg, [{"id": SID2, "name": "gone", "cwd": "/no/such/folder", "closed_at": 1, "batch": 5},
+                                  {"id": SID, "name": "Proj", "cwd": self.tmp, "closed_at": 2, "batch": 5}])
         self.mac.sessions.discard("t1")
         self.mac.alive_pids -= {200}
         self.mac.on_open = self.started()

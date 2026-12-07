@@ -44,7 +44,7 @@ At the bottom:
 
 - **Close all**: closes every open, unprotected session, each saved first. When some are working, it asks: close all
   anyway, only the idle ones, or cancel. It stops at the first "iTerm did not answer".
-- **Reopen closed**: reopens every closed session one by one; a failure is reported and the next one goes on.
+- **Reopen closed**: reopens only the sessions the most recent Close all closed (the button shows the count), one by one; sessions closed one at a time or by an older Close all stay in the closed list; a failure is reported and the next one goes on.
 - **Check and update Claude Code** (only with `update_cmd` set): runs the
   [update-check](https://github.com/lucas-saldanha-werneck/claude-update-check) plugin's script, sorts the changelog
   into four groups (may break here, improves things for us, other news, does not affect us) with `classify_cmd -p`,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 - 2026-12-07
+
+- "Reopen closed" now reopens only the sessions the most recent "Close all" closed. Close all stamps each session it
+  closes with the same `batch`; a session closed on its own carries none, so it is never reopened by this button.
+  The button shows the count ("Reopen closed (2)") and is disabled when the last Close all left nothing to reopen.
+  `/api/state` gains `batch` per closed entry and `last_batch` (the count). Reopening one session stays on each row.
+
 ## 0.6.1 - 2026-12-07
 
 - Claude Code marks a session "shell" when its turn is over and a background shell still runs. The page showed it as
