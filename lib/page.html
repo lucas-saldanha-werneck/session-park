@@ -28,7 +28,11 @@ h2{font-size:15px;font-weight:600;color:var(--mut);margin:22px 0 8px;text-transf
 h2 span{opacity:.7;margin-left:4px}
 ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 li{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
-li .m{flex:1;min-width:0}
+li .m{flex:1;min-width:0;color:inherit;text-decoration:none;-webkit-tap-highlight-color:#ffffff14}
+a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;font-size:13px}
+.ren{background:none;border:0;color:var(--mut);padding:8px;margin:-8px -4px -8px -8px;cursor:pointer;line-height:0;border-radius:8px}
+.ren:disabled{opacity:.35;cursor:default}
+.ren svg{width:18px;height:18px}
 .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .c{color:var(--mut);font-size:14px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--mut);vertical-align:1px}
@@ -109,22 +113,24 @@ const S={
   opening:'Reopening…',nopen:'No terminal session open.',nclosed:'Nothing closed.',active:'active',closedAt:'closed',
   ago:'{t} ago',now:'just now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
   back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',suggest:'Suggested to close',nsuggest:'None idle for {n} min or more.',
-  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',
+  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',rename:'Rename',renameQ:'New name for this session:',renamed:'Renamed.',renameSent:'Sent; the new name has not shown up yet.',
   err:{busy:'It is working now. Try when it stops.',protected:'This session is protected.',not_found:'Session not found.',
    several_panes:'This tmux session has more than one pane; close it by hand.',already_open:'It is already open.',
    no_folder:'The folder no longer exists.',did_not_start:'The session did not start in 90 s; its window was closed. Try again.',
    job_running:'Another action is running. Wait a moment.',
-   iterm_no_answer:'iTerm did not answer (a permission prompt on the Mac?). Nothing was closed.',bad_setting:'Use a whole number from 1 to 1440.'}},
+   iterm_no_answer:'iTerm did not answer (a permission prompt on the Mac?). Nothing was closed.',bad_setting:'Use a whole number from 1 to 1440.',bad_name:'Use one line of up to 80 characters.',
+   draft:'There is text typed in that session; rename it on the Mac.',no_prompt:'That session is not showing its empty input box (a question on screen?).'}},
  pt:{title:'Sessões',open:'Abertas',closed:'Fechadas',close:'Fechar',reopen:'Religar',busy:'Trabalhando',closing:'Fechando…',
   opening:'Religando…',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
   back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',suggest:'Sugeridas para fechar',nsuggest:'Nenhuma parada há {n} min ou mais.',
-  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',
+  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',rename:'Renomear',renameQ:'Novo nome para esta sessão:',renamed:'Renomeada.',renameSent:'Enviado; o nome novo ainda não apareceu.',
   err:{busy:'Está trabalhando agora. Tente quando parar.',protected:'Esta sessão é protegida.',not_found:'Sessão não encontrada.',
    several_panes:'Essa sessão tmux tem mais de um painel; feche à mão.',already_open:'Ela já está aberta.',
    no_folder:'A pasta não existe mais.',did_not_start:'A sessão não subiu em 90 s; a janela foi fechada. Tente de novo.',
    job_running:'Outra ação em andamento. Espere um pouco.',
-   iterm_no_answer:'O iTerm não respondeu (pedido de permissão na tela do Mac?). Nada foi fechado.',bad_setting:'Use um número inteiro de 1 a 1440.'}}};
+   iterm_no_answer:'O iTerm não respondeu (pedido de permissão na tela do Mac?). Nada foi fechado.',bad_setting:'Use um número inteiro de 1 a 1440.',bad_name:'Use uma linha de até 80 caracteres.',
+   draft:'Há texto digitado nessa sessão; renomeie no Mac.',no_prompt:'Essa sessão não está com a caixa de texto vazia na tela (alguma pergunta aberta?).'}}};
 const L=S[CFG.lang]||S.en;
 document.documentElement.lang=CFG.lang;document.title=L.title;
 const $=id=>document.getElementById(id);
@@ -148,7 +154,9 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';cle
 function errText(m){m=String(m||'');return L.err[m]||m}
 function item(s,kind,job){
  const li=document.createElement('li');
- const m=document.createElement('div');m.className='m';
+ const link=(kind==='open'||kind==='suggest')&&s.rc_url;
+ const m=document.createElement(link?'a':'div');m.className='m';
+ if(link)m.href=s.rc_url;   // a plain link: claude.ai/code/* opens the Claude app on iPhone
  const t=document.createElement('div');t.className='t';
  const c=document.createElement('div');c.className='c';
  if(kind==='open'||kind==='suggest'){li.className=kind==='suggest'?'idle':s.status;const d=document.createElement('span');d.className='dot';t.append(d)}
@@ -159,6 +167,11 @@ function item(s,kind,job){
  const running=job&&job.state==='running';
  const mine=running&&job.id===s.id;
  if(!s.protected){
+  const rn=document.createElement('button');rn.type='button';rn.className='ren';rn.title=L.rename;rn.setAttribute('aria-label',L.rename);
+  rn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+  rn.disabled=running||(kind==='open'&&s.status!=='idle');
+  rn.onclick=()=>rename(s);
+  li.append(rn);
   const b=document.createElement('button');b.type='button';
   b.className='btn '+(kind==='open'?'close':'reopen');
   b.textContent=mine?(kind==='open'?L.closing:L.opening):(kind==='open'&&s.status==='busy'?L.busy:(kind==='open'?L.close:L.reopen));
@@ -187,6 +200,13 @@ async function load(){
   schedule(st.job&&st.job.state==='running'?1500:15000)}
  catch(e){$('upd').className='warn';$('upd').textContent=L.offline;schedule(10000)}}
 function schedule(ms){clearTimeout(timer);timer=setTimeout(load,ms)}
+async function rename(s){
+ const v=prompt(L.renameQ,s.name||'');if(v==null||!v.trim()||v.trim()===s.name)return;
+ try{const r=await fetch('api/rename',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
+  body:JSON.stringify({id:s.id,name:v})});const j=await r.json().catch(()=>({}));
+  if(!r.ok)toast(errText(j.error||r.status));else toast(j.confirmed?L.renamed:L.renameSent)}
+ catch(e){toast(L.offline)}
+ load()}
 async function act(a,id){
  try{const r=await fetch('api/'+a,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
   body:JSON.stringify({id})});

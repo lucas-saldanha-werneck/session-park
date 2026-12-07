@@ -215,6 +215,70 @@ def is_protected(cfg, s):
     return False
 
 
+def rc_url(bridge):
+    """Remote Control link of a session (claude.ai/code/* is a universal link for the iOS Claude app)."""
+    return f"https://claude.ai/code/{bridge}" if isinstance(bridge, str) and re.fullmatch(r"session_[A-Za-z0-9]{8,64}", bridge) else ""
+
+
+def clean_name(name):
+    """A session name the page may set: one line, printable, 1-80 characters."""
+    name = " ".join(str(name or "").split())
+    if not name or len(name) > 80 or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        raise Refused("bad_name")
+    return name
+
+
+def prompt_is_empty(screen):
+    """Refuse unless the pane shows Claude Code's input box with nothing typed in it: typing `/rename` after a
+    draft would send the draft as a message. The box is the last `❯` line right under a ─── rule."""
+    lines = screen.rstrip("\n").split("\n")
+    for i in range(len(lines) - 1, 0, -1):
+        t = lines[i].strip()
+        if t.startswith("❯") and lines[i - 1].strip().startswith("─"):
+            if t[1:].strip():
+                raise Refused("draft")
+            return True
+    raise Refused("no_prompt")
+
+
+def rename_session(cfg, mac, sid, name, wait_s=10):
+    """Open session: type `/rename <name>` into its own tmux pane (only while idle), which also renames it in the
+    Claude app through Remote Control, then wait for the session file to show the new name. Closed session: change
+    the saved name, used by Reopen (`--remote-control {name} -n {name}`)."""
+    name = clean_name(name)
+    s = {x["id"]: x for x in open_sessions(cfg, mac)}.get(sid)
+    if not s:
+        items = load_closed(cfg)
+        for e in items:
+            if e["id"] == sid:
+                old, e["name"] = e.get("name"), name
+                save_closed(cfg, items)
+                log(cfg, f"rename closed {sid[:8]} {old!r} -> {name!r}")
+                return {"name": name, "confirmed": True}
+        raise Refused("not_found")
+    if s["protected"]:
+        raise Refused("protected")
+    if s["status"] != "idle":
+        raise Refused("busy")
+    if not s["pane"]:
+        raise Refused("not_found")
+    if s["name"] == name:
+        return {"name": name, "confirmed": True}
+    prompt_is_empty(mac.tmux("capture-pane", "-p", "-t", s["pane"]).stdout)
+    r = mac.tmux("send-keys", "-t", s["pane"], "-l", f"/rename {name}")
+    if r.returncode != 0:
+        raise Refused("not_found")
+    mac.sleep(0.3)
+    mac.tmux("send-keys", "-t", s["pane"], "Enter")
+    log(cfg, f"rename {sid[:8]} {s['name']!r} -> {name!r} pane={s['pane']}")
+    for _ in range(int(wait_s / 0.5)):
+        mac.sleep(0.5)
+        now = {x["id"]: x for x in open_sessions(cfg, mac)}.get(sid)
+        if now and now["name"] == name:
+            return {"name": name, "confirmed": True}
+    return {"name": name, "confirmed": False}
+
+
 def open_sessions(cfg, mac):
     """Interactive Claude sessions running inside a tmux session (the only ones this tool can close)."""
     live = set(mac.tmux("list-sessions", "-F", "#{session_name}").stdout.split())
@@ -228,7 +292,9 @@ def open_sessions(cfg, mac):
             continue
         s = {"id": d.get("sessionId"), "pid": pid, "name": d.get("name") or os.path.basename(d.get("cwd") or ""),
              "cwd": d.get("cwd") or HOME, "tmux": tsess, "status": d.get("status") or "?",
-             "rc": bool(d.get("bridgeSessionId")), "last": (d.get("updatedAt") or d.get("startedAt") or 0) / 1000}
+             "rc": bool(d.get("bridgeSessionId")), "last": (d.get("updatedAt") or d.get("startedAt") or 0) / 1000,
+             "pane": tm.rsplit(".", 1)[1] if re.fullmatch(r"[^:]+:@\d+\.%\d+", tm) else "",
+             "rc_url": rc_url(d.get("bridgeSessionId"))}
         s["last"] = max(s["last"], transcript_mtime(cfg, s["id"]) if s["id"] else 0)
         s["protected"] = is_protected(cfg, s)
         out.append(s)
@@ -510,11 +576,12 @@ def state(cfg, mac):
     now = mac.now()
     limit = float(cfg.get("suggest_idle_min") or DEFAULTS["suggest_idle_min"]) * 60
     # never a busy, protected or unknown-status session; app (non-tmux) sessions are not in `opened` at all
-    suggest = [{"id": s["id"], "name": s["name"], "cwd": s["cwd"], "last": s["last"], "idle_s": int(now - s["last"])}
+    suggest = [{"id": s["id"], "name": s["name"], "cwd": s["cwd"], "last": s["last"], "idle_s": int(now - s["last"]),
+                "rc_url": s["rc_url"]}
                for s in opened if s["status"] == "idle" and not s["protected"] and s["last"] and now - s["last"] >= limit]
     suggest.sort(key=lambda s: -s["idle_s"])
     return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": suggest,
-            "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "last", "protected")} for s in opened],
+            "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected")} for s in opened],
             "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb")} for c in closed]}
 
 
@@ -774,6 +841,13 @@ def serve(cfg, mac=None):
             sid = str(body.get("id") or "")
             if not re.fullmatch(r"[0-9a-f-]{36}", sid):
                 return self.send(400, {"error": "bad id"})
+            if path == "/api/rename":
+                if jobs.job and jobs.job["state"] == "running":
+                    return self.send(409, {"error": "job_running"})
+                try:
+                    return self.send(200, rename_session(cfg, mac, sid, body.get("name")))
+                except Refused as e:
+                    return self.send(409, {"error": str(e)})
             if path == "/api/close":
                 fn = lambda p: close_session(cfg, mac, sid, p)  # noqa: E731
             elif path == "/api/reopen":

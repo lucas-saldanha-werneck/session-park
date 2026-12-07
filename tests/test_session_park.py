@@ -279,6 +279,69 @@ class TestServer(Base):
         req.add_header("X-CSRF-Token", tok)
         self.assertEqual(json.load(urllib.request.urlopen(req))["settings"], {"suggest_idle_min": 30})
         self.assertEqual(json.load(urllib.request.urlopen(base + "/api/load?range=7d")), {"available": False})
+        req = urllib.request.Request(base + "/api/rename", data=json.dumps({"id": SID, "name": "x"}).encode(),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        self.assertEqual(e.exception.code, 403)  # no CSRF token
+
+
+SCREEN = "  done\n" + "─" * 40 + "\n❯ {draft}\n" + "─" * 40 + "\n  status line\n"
+
+
+class TestRename(Base):
+    def setUp(self):
+        super().setUp()
+        self.draft = ""
+        real = self.mac.tmux
+
+        def tmux(*args):
+            if args[0] == "capture-pane":
+                real(*args)
+                return cp(SCREEN.format(draft=self.draft))
+            if args[0] == "send-keys" and args[-1] == "Enter":
+                self.write_session(200, SID, "idle", "t1:@1.%1", name=self.typed)
+            if args[0] == "send-keys" and "-l" in args:
+                self.typed = args[-1].split(" ", 1)[1]
+            return real(*args)
+        self.mac.tmux = tmux
+
+    def test_open_idle_session_is_renamed_through_its_pane(self):
+        res = sp.rename_session(self.cfg, self.mac, SID, "  New   name ")
+        self.assertEqual(res, {"name": "New name", "confirmed": True})
+        self.assertIn(("tmux", "send-keys", "-t", "%1", "-l", "/rename New name"), self.mac.calls)
+        self.assertIn(("tmux", "send-keys", "-t", "%1", "Enter"), self.mac.calls)
+
+    def test_refused_when_busy_draft_or_no_prompt(self):
+        self.draft = "half a message"
+        with self.assertRaises(sp.Refused) as e:
+            sp.rename_session(self.cfg, self.mac, SID, "X")
+        self.assertEqual(str(e.exception), "draft")
+        self.assertFalse(any(c[:2] == ("tmux", "send-keys") for c in self.mac.calls))
+        self.assertRaises(sp.Refused, sp.prompt_is_empty, "no box here\n")
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        with self.assertRaises(sp.Refused) as e:
+            sp.rename_session(self.cfg, self.mac, SID, "X")
+        self.assertEqual(str(e.exception), "busy")
+
+    def test_unconfirmed_when_the_name_does_not_change(self):
+        self.mac.tmux = lambda *a: cp(SCREEN.format(draft="")) if a[0] == "capture-pane" else FakeMac.tmux(self.mac, *a)
+        self.assertEqual(sp.rename_session(self.cfg, self.mac, SID, "Other", wait_s=1)["confirmed"], False)
+
+    def test_closed_session_rename_changes_the_saved_name(self):
+        sp.save_closed(self.cfg, [{"id": SID2, "name": "old", "cwd": self.tmp, "closed_at": 1}])
+        self.assertEqual(sp.rename_session(self.cfg, self.mac, SID2, "new")["name"], "new")
+        self.assertEqual(sp.load_closed(self.cfg)[0]["name"], "new")
+
+    def test_bad_names(self):
+        for bad in ("", "   ", "a" * 81, "x\x07y", None):
+            self.assertRaises(sp.Refused, sp.clean_name, bad)
+
+    def test_rc_url(self):
+        self.assertEqual(sp.rc_url("session_01U8VQWJsVSekfoWPDo6o9Dv"), "https://claude.ai/code/session_01U8VQWJsVSekfoWPDo6o9Dv")
+        for bad in ("session_x", "javascript:alert(1)", None, "session_abc/../x"):
+            self.assertEqual(sp.rc_url(bad), "")
+        self.assertEqual(sp.state(self.cfg, self.mac)["open"][0]["rc_url"], "")   # fixture id is too short
 
 
 class TestPackaging(unittest.TestCase):
