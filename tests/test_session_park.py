@@ -195,6 +195,7 @@ class TestReopen(Base):
             sp.reopen_session(self.cfg, self.mac, SID, wait_s=2)
         self.assertEqual(str(e.exception), "did_not_start")
         self.assertEqual(len(sp.load_closed(self.cfg)), 1)
+        self.assertNotIn("9", self.mac.windows)  # the window it opened was closed again
 
     def test_reopen_cmd_quotes(self):
         cmd = sp.reopen_cmd(self.cfg, {"id": SID, "cwd": "/a b/c'd", "name": "x; rm -rf /"})

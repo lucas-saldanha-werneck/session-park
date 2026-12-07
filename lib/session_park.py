@@ -355,7 +355,7 @@ def close_session(cfg, mac, sid, progress=lambda m: None):
     again = {x["id"]: x for x in open_sessions(cfg, mac)}.get(sid)
     if not again or again["status"] != "idle":
         save_closed(cfg, [x for x in items if x["id"] != sid])
-        raise Refused("busy")
+        raise Refused("busy" if again else "not_found")
     progress("stopping")
     mac.kill(s["pid"], signal.SIGTERM)
     for _ in range(40):
@@ -436,7 +436,15 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90):
         mac.osa(f'tell application "iTerm" to set bounds of (first window whose id is {int(wid)}) to {{{b[0]}, {b[1]}, {b[2]}, {b[3]}}}')
         got = window_bounds(mac, wid)
     if not found:
-        log(cfg, f"reopen {sid[:8]}: no live session with this id after {wait_s}s; kept in the closed list")
+        # Undo the window we opened, so a late start cannot leave a second Claude on the same conversation
+        # when the user presses Reopen again: kill the tmux session attached to its tab, then close the tab.
+        for l in mac.tmux("list-clients", "-F", "#{client_tty}|#{session_name}").stdout.splitlines():
+            ctty, _, tsess = l.partition("|")
+            if ctty == tty and tsess:
+                mac.tmux("kill-session", "-t", f"={tsess}")
+        mac.sleep(1)
+        mac.osa(CLOSE_TTY_OSA.format(tty=as_str(tty)))
+        log(cfg, f"reopen {sid[:8]}: no live session with this id after {wait_s}s; window closed, kept in the closed list")
         raise Refused("did_not_start")
     save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid])
     secs = round(mac.now() - t0)
