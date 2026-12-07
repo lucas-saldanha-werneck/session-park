@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 - 2026-12-07
+
+- Claude Code marks a session "shell" when its turn is over and a background shell still runs. The page showed it as
+  working even when the only shells were ignored listeners (`lavish-axi poll`). Now "shell" goes through the same
+  background check as "idle": only ignored listeners left = idle; a real command still running = "Agente trabalhando".
+
 ## 0.6.0 - 2026-12-07
 
 - A session whose own turn is over but that still has a background subagent or background command running counts
