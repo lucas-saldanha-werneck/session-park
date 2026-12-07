@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 - 2026-12-07
+
+- A session whose own turn is over but that still has a background subagent or background command running counts
+  as working ("Agente trabalhando"): never suggested, and Close, Close suggested and Close all ask first, listing
+  what runs. Closing it anyway marks it was_busy, so Reopen sends the resume message.
+- Signals: the last `turn_duration` line of the session transcript (`pendingBackgroundAgentCount`, written by Claude
+  Code at the end of each turn); the subagent transcripts for the names (a finished one ends with `end_turn`); and
+  for background commands, a process under the Claude pid holding a `tasks/*.output` file open for writing. A
+  "busy" status older than the end of the last turn is stale and no longer counts by itself.
+- `bg_ignore` (default `lavish-axi poll`), editable in the gear: background commands that never count (long-lived
+  listeners). Only the command Claude ran is shown, never its shell wrapper (which carries exported variables).
+- Rename and the resume message also work while only background work runs.
+
 ## 0.5.0 - 2026-12-07
 
 - All tab grouped by folder: one row per folder (most recent first) with how many conversations and the last

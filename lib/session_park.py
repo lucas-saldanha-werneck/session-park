@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -52,6 +52,9 @@ DEFAULTS = {
     "classify_cmd": "claude",
     # "All" tab: every conversation whose folder is inside this one ("" = your home folder).
     "all_root": "",
+    # Background commands whose command line contains one of these never make a session count as working
+    # (long-lived listeners). Editable in the page settings.
+    "bg_ignore": ["lavish-axi poll"],
     # Conversations whose first typed prompt starts with one of these are robots (tests, pipelines).
     "robot_prompts": [],
     # Prompts typed by automation into a person's session (e.g. an auto-resume hook): never used as the title.
@@ -59,7 +62,7 @@ DEFAULTS = {
 }
 
 # Settings the page may change (written back to the config file): key -> (min, max)
-SETTINGS = {"suggest_idle_min": (1, 1440)}
+SETTINGS = {"suggest_idle_min": (1, 1440), "bg_ignore": "list"}
 
 
 def config_path():
@@ -94,12 +97,18 @@ def run(cmd, timeout=30, **kw):
 
 def save_setting(cfg, key, value):
     """Validate one page setting, write it into the config file (other keys kept) and into cfg."""
-    if key not in SETTINGS or isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise Refused("bad_setting")
-    lo, hi = SETTINGS[key]
-    value = int(value)
-    if not lo <= value <= hi:
-        raise Refused("bad_setting")
+    if SETTINGS.get(key) == "list":     # list of short strings, e.g. bg_ignore
+        if not isinstance(value, list) or len(value) > 30 or any(not isinstance(x, str) or len(x) > 200 for x in value):
+            raise Refused("bad_setting")
+        value = [x.strip() for x in value if x.strip()]
+    else:
+        if key not in SETTINGS or isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not math.isfinite(value):
+            raise Refused("bad_setting")
+        lo, hi = SETTINGS[key]
+        value = int(value)
+        if not lo <= value <= hi:
+            raise Refused("bad_setting")
     try:
         with open(cfg["config_file"]) as f:
             data = json.load(f)
@@ -165,10 +174,25 @@ class Mac:
     def procs(self):
         """{pid: (ppid, rss_kb, args)}"""
         out = {}
-        for l in run(["ps", "-axo", "pid=,ppid=,rss=,args="]).stdout.splitlines():
+        for l in run(["ps", "-axwwo", "pid=,ppid=,rss=,args="]).stdout.splitlines():
             p = l.split(None, 3)
             if len(p) >= 3 and p[0].isdigit() and p[1].isdigit() and p[2].isdigit():
                 out[int(p[0])] = (int(p[1]), int(p[2]), p[3] if len(p) > 3 else "")
+        return out
+
+    def open_writes(self, pids):
+        """{path: {pid, ...}} of the files the processes hold open for writing."""
+        if not pids:
+            return {}
+        out, pid, mode = {}, None, ""
+        r = run(["lsof", "-nP", "-a", "-p", ",".join(map(str, sorted(pids))), "-Fpan"], timeout=15)
+        for line in r.stdout.splitlines():
+            if line[:1] == "p" and line[1:].isdigit():
+                pid = int(line[1:])
+            elif line[:1] == "a":
+                mode = line[1:]
+            elif line[:1] == "n" and ("w" in mode or "u" in mode):
+                out.setdefault(line[1:], set()).add(pid)
         return out
 
     def footprint_mb(self, pids):
@@ -291,7 +315,7 @@ def resume_when_ready(cfg, mac, sid, text, wait_s=90):
     """After a reopen: wait until the session is idle with an empty input box, then type `text`. True if sent."""
     for _ in range(int(wait_s)):
         s = next((x for x in open_sessions(cfg, mac) if x["id"] == sid), None)
-        if s and s["status"] == "idle":
+        if s and s["status"] in ("idle", "agent"):
             try:
                 type_line(mac, s, text)
                 log(cfg, f"resume {sid[:8]}: typed {text!r}")
@@ -329,7 +353,7 @@ def _rename(cfg, mac, sid, name, wait_s):
         raise Refused("not_found")
     if s["protected"]:
         raise Refused("protected")
-    if s["status"] != "idle":
+    if s["status"] not in ("idle", "agent"):
         raise Refused("busy")
     if not s["pane"]:
         raise Refused("not_found")
@@ -363,8 +387,210 @@ def open_sessions(cfg, mac):
              "rc_url": rc_url(d.get("bridgeSessionId"))}
         s["last"] = max(s["last"], transcript_mtime(cfg, s["id"]) if s["id"] else 0)
         s["protected"] = is_protected(cfg, s)
+        s["started"] = (d.get("startedAt") or 0) / 1000
+        s["status_at"] = (d.get("statusUpdatedAt") or d.get("updatedAt") or 0) / 1000
         out.append(s)
     out.sort(key=lambda s: -s["last"])
+    try:
+        bg = background_work(cfg, mac, out)
+    except Exception as e:  # noqa: BLE001 - never let this hide the list
+        log(cfg, f"background check failed: {type(e).__name__}: {e}")
+        bg = {}
+    for s in out:
+        s["bg"] = bg.get(s["id"], [])
+        done = s.pop("turn_done", None)
+        # Its own turn is over: idle, or "agent" while a subagent or background command still runs. A "busy" set
+        # before the turn ended is stale (Claude Code can leave it while background work runs, lavish poll included).
+        if s["status"] == "idle" or (s["status"] == "busy" and done and done >= s["status_at"]):
+            s["status"] = "agent" if s["bg"] else "idle"
+    return out
+
+
+# ---------- background work: subagents and background commands still running ----------
+#
+# sessions/<pid>.json and `claude agents --json` only say busy/idle. What can be checked from outside:
+# - end of turn: the session transcript gets a {"type":"system","subtype":"turn_duration"} line when a turn ends, with
+#   "pendingBackgroundAgentCount" = background subagents still running (absent when none). A subagent that finishes
+#   wakes the session with a task notification, which ends with a new turn_duration line, so the last one holds.
+# - which subagents: <projects>/<dir>/<sessionId>/subagents/agent-<id>.jsonl. A finished one ends with an assistant message
+#   whose stop_reason is "end_turn"; a running one ends on a tool call or a tool result. A subagent cannot outlive its
+#   Claude process, so files older than the process start are skipped, and a "killed"/"failed" task notification in
+#   the session's own transcript ends it too.
+# - background command (Bash run_in_background, Monitor): its output goes to .../tasks/<id>.output, held open for
+#   writing by a process under the Claude pid until the command ends. `bg_ignore` (matched against the command lines)
+#   leaves out long-lived listeners such as `lavish-axi poll`.
+
+BG_CACHE = {"t": 0, "key": None, "val": {}}
+DONE_STATUS = ("completed", "failed", "killed", "stopped", "error", "cancelled")
+
+
+def background_work(cfg, mac, sessions):
+    key = tuple(sorted((s["id"], s["pid"]) for s in sessions)) + tuple(cfg.get("bg_ignore") or [])
+    if BG_CACHE["key"] == key and mac.now() - BG_CACHE["t"] < 5:
+        for s in sessions:
+            s["turn_done"] = BG_CACHE.get("done", {}).get(s["id"])
+        return BG_CACHE["val"]
+    out = {}
+    for s in sessions:
+        if not s["id"]:
+            continue
+        agents = running_subagents(cfg, s)
+        done, count = turn_end(transcript_path(cfg, s["id"]))
+        s["turn_done"] = done
+        if done is not None:          # Claude Code's own count wins; the files only give names
+            agents = sorted(agents, key=lambda a: -a.get("_t", 0))[:count]
+            agents += [{"kind": "agent", "id": "", "desc": ""} for _ in range(count - len(agents))]
+        for a in agents:
+            a.pop("_t", None)
+        out[s["id"]] = agents
+    for sid, items in background_commands(cfg, mac, sessions).items():
+        out.setdefault(sid, []).extend(items)
+    out = {k: v for k, v in out.items() if v}
+    BG_CACHE.update(t=mac.now(), key=key, val=out, done={s["id"]: s.get("turn_done") for s in sessions})
+    return out
+
+
+def transcript_path(cfg, sid):
+    base = os.path.join(cfg["claude_dir"], "projects")
+    try:
+        for d in os.listdir(base):
+            p = os.path.join(base, d, f"{sid}.jsonl")
+            if os.path.exists(p):
+                return p
+    except OSError:
+        pass
+    return ""
+
+
+def _tail(path, n=65536):
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        f.seek(max(0, size - n))
+        return f.read()
+
+
+def subagent_finished(path):
+    """True when the subagent transcript ends with its final answer (no tool call pending)."""
+    last = None
+    for line in _tail(path).splitlines():
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("type") in ("user", "assistant"):
+            last = m
+    if not last or last.get("type") != "assistant":
+        return False
+    msg = last.get("message") or {}
+    content = msg.get("content") if isinstance(msg.get("content"), list) else []
+    return msg.get("stop_reason") == "end_turn" and not any(isinstance(c, dict) and c.get("type") == "tool_use"
+                                                            for c in content)
+
+
+def turn_end(transcript):
+    """(time the last turn ended, background agents it left running), or (None, 0) while a turn runs."""
+    if not transcript:
+        return None, 0
+    try:
+        data = _tail(transcript, 512 * 1024)
+    except OSError:
+        return None, 0
+    last = None
+    for line in data.splitlines():
+        if b'"turn_duration"' not in line and not re.search(rb'"type": ?"(user|assistant)"', line):
+            continue
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("type") in ("user", "assistant") or m.get("subtype") == "turn_duration":
+            last = m
+    if not last or last.get("subtype") != "turn_duration":
+        return None, 0
+    return _ts(last.get("timestamp")) or 0, int(last.get("pendingBackgroundAgentCount") or 0)
+
+
+def notified_done(transcript, task_id):
+    """Status of the last task notification for task_id in the session transcript is a final one."""
+    try:
+        data = _tail(transcript, 4 * 1024 * 1024)
+    except OSError:
+        return False
+    i = data.rfind(f"<task-id>{task_id}</task-id>".encode())
+    if i < 0:
+        return False
+    m = re.search(rb"<status>(\w+)</status>", data[i:i + 4000])
+    return bool(m and m.group(1).decode() in ("failed", "killed", "stopped", "error", "cancelled"))
+
+
+def running_subagents(cfg, s):
+    tp = transcript_path(cfg, s["id"])
+    if not tp:
+        return []
+    sub = os.path.join(tp[:-6], "subagents")
+    out = []
+    try:
+        names = os.listdir(sub)
+    except OSError:
+        return []
+    for n in names:
+        if not (n.startswith("agent-") and n.endswith(".jsonl")):
+            continue
+        p = os.path.join(sub, n)
+        try:
+            if os.path.getmtime(p) < s.get("started", 0):
+                continue                     # from before this process started: cannot be running
+            if subagent_finished(p):
+                continue
+        except OSError:
+            continue
+        aid = n[6:-6]
+        if notified_done(tp, aid):
+            continue
+        meta = load_json_file(p[:-6] + ".meta.json") or {}
+        out.append({"kind": "agent", "id": aid, "desc": str(meta.get("description") or meta.get("agentType") or aid)[:120],
+                    "_t": os.path.getmtime(p)})
+    return out
+
+
+def command_desc(cmds):
+    """What to show for a background command: the command Claude ran, taken from its shell wrapper
+    (`zsh -c source <snapshot> && export ... && eval '<command>' < /dev/null && pwd -P ...`). Never the wrapper itself,
+    which carries exported environment variables."""
+    for c in cmds:
+        m = re.search(r" eval '((?:[^']|'\\'')*)' < /dev/null", c)
+        if m:
+            return m.group(1).replace("'\\''", "'")[:160]
+    for c in cmds:
+        if not re.match(r"^\S*(zsh|bash|sh)( |$)", c) and " export " not in c:
+            return c[:160]
+    return ""
+
+
+def background_commands(cfg, mac, sessions):
+    procs = mac.procs()
+    owner = {}                                   # pid -> session id of the Claude it runs under
+    roots = {s["pid"]: s["id"] for s in sessions if s.get("pid")}
+    for pid in procs:
+        p, seen = pid, 0
+        while p > 1 and seen < 64:
+            if p in roots and p != pid:
+                owner[pid] = roots[p]
+                break
+            p, seen = procs.get(p, (0,))[0], seen + 1
+    if not owner:
+        return {}
+    ignore = [x.lower() for x in cfg.get("bg_ignore") or [] if x]
+    out = {}
+    for path, pids in mac.open_writes(set(owner)).items():
+        if "/tasks/" not in path or not path.endswith(".output"):
+            continue
+        cmds = [procs.get(p, (0, 0, ""))[2] for p in sorted(pids)]
+        if any(i in c.lower() for c in cmds for i in ignore):
+            continue
+        sid = owner[min(pids)]
+        out.setdefault(sid, []).append({"kind": "command", "id": os.path.basename(path)[:-7], "desc": command_desc(cmds)})
     return out
 
 
@@ -648,7 +874,7 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90, entry=None
 
 def busy_open(cfg, mac):
     """Open sessions that Close all would stop in the middle of work."""
-    return [{"id": s["id"], "name": s["name"], "status": s["status"]} for s in open_sessions(cfg, mac)
+    return [{"id": s["id"], "name": s["name"], "status": s["status"], "bg": s["bg"]} for s in open_sessions(cfg, mac)
             if not s["protected"] and s["status"] != "idle"]
 
 
@@ -728,7 +954,7 @@ def state(cfg, mac):
                for s in opened if s["status"] == "idle" and not s["protected"] and s["last"] and now - s["last"] >= limit]
     suggest.sort(key=lambda s: -s["idle_s"])
     return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": suggest,
-            "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected")} for s in opened],
+            "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected", "bg")} for s in opened],
             "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy")} for c in closed]}
 
 

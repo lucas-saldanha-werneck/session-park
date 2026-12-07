@@ -43,7 +43,11 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .c{color:var(--mut);font-size:14px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--mut);vertical-align:1px}
-.busy .dot{background:var(--warn)}
+.busy .dot,.agent .dot{background:var(--warn)}
+.bgl{color:var(--warn);font-size:14px;margin-top:3px;overflow-wrap:anywhere;white-space:pre-line}
+.m .bgl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sets textarea{font:inherit;font-size:16px;width:100%;min-height:64px;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx);margin-top:6px;box-sizing:border-box}
+#sets .hint{color:var(--mut);font-size:14px;margin-top:12px}
 .idle .dot{background:var(--ok)}
 .btn{font:inherit;font-size:15px;font-weight:600;border:0;border-radius:9px;padding:9px 14px;cursor:pointer;white-space:nowrap}
 .close{background:#2b2e34;color:var(--tx)}
@@ -127,6 +131,7 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 <button id="gear" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
 <div class="tabs" role="tablist"><button type="button" role="tab" id="t-main" aria-selected="true"></button><button type="button" role="tab" id="t-all" aria-selected="false"></button></div>
 <form id="sets" hidden><label><span id="s-lbl"></span><input id="s-min" type="number" min="1" max="1440" step="1" inputmode="numeric"><span id="s-unit"></span></label>
+<div class="hint" id="s-ign-l"></div><textarea id="s-ign" rows="2" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
 <div class="row"><button type="button" class="btn close" id="s-cancel"></button><button type="submit" class="btn reopen" id="s-save"></button></div></form>
 <div id="v-main">
 <div class="sh"><h2 id="h-suggest"></h2><button type="button" class="btn close" id="b-sug" hidden></button></div><ul id="suggest"></ul>
@@ -168,7 +173,8 @@ const S={
   idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',nFolders:'{n} folders',older:'Older conversations',moreN:'Show more ({n})',tabMain:'Sessions',tabAll:'All',search:'Search title, folder or first prompt',allFolders:'All folders',
   rootFolder:'(top folder)',showRobots:'show robots',nAll:'{n} conversations',nHidden:'{n} robots hidden',indexing:'indexing {d}/{t}',
   openQ:'Open "{x}" in a new terminal window?',openBtn:'Open',isOpen:'open',isRunning:'running elsewhere',prompts:'{n} prompts',
-  stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',closeSug:'Close suggested',closeSugQ:'Close these {n}?',working:'working',
+  stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',agentQ:'{x} has an agent working. Stop it anyway?',agentBusy:'Agent working',agentBusyS:'agent working',bgAgent:'agent',bgCmd:'command',bgAgents:'agents',bgCmds:'commands',
+  ignL:'Background commands that do not count as working (one per line, part of the command):',closeSug:'Close suggested',closeSugQ:'Close these {n}?',working:'working',
   workingW:'Working right now: closing stops it. When reopened it gets the resume message and carries on.',
   closeN:'Close {n}',onlyIdleN:'Only the idle ones ({n})',closeAll:'Close all',reopenAll:'Reopen closed',update:'Check and update Claude Code',cancel2:'Cancel',
   closeAllQ:'Close {n} sessions? Each one is saved first and can be reopened.',nothing:'Nothing to do.',
@@ -195,7 +201,8 @@ const S={
   idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',nFolders:'{n} pastas',older:'Conversas mais antigas',moreN:'Mostrar mais ({n})',tabMain:'Sessões',tabAll:'Todas',search:'Buscar título, pasta ou 1º prompt',allFolders:'Todas as pastas',
   rootFolder:'(pasta raiz)',showRobots:'mostrar robôs',nAll:'{n} conversas',nHidden:'{n} robôs escondidos',indexing:'indexando {d}/{t}',
   openQ:'Abrir "{x}" num terminal novo?',openBtn:'Abrir',isOpen:'aberta',isRunning:'rodando em outro lugar',prompts:'{n} prompts',
-  stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',closeSug:'Fechar sugeridas',closeSugQ:'Fechar estas {n}?',working:'trabalhando',
+  stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',agentQ:'{x} tem agente trabalhando. Parar mesmo assim?',agentBusy:'Agente trabalhando',agentBusyS:'agente trabalhando',bgAgent:'agente',bgCmd:'comando',bgAgents:'agentes',bgCmds:'comandos',
+  ignL:'Comandos em segundo plano que não contam como trabalho (um por linha, trecho do comando):',closeSug:'Fechar sugeridas',closeSugQ:'Fechar estas {n}?',working:'trabalhando',
   workingW:'Está trabalhando agora: fechar interrompe. Ao religar, recebe a mensagem de retomada e continua.',
   closeN:'Fechar {n}',onlyIdleN:'Só as paradas ({n})',closeAll:'Fechar tudo',reopenAll:'Re-abrir fechados',update:'Check and Update CC',cancel2:'Cancelar',
   closeAllQ:'Fechar {n} sessões? Cada uma é salva antes e pode ser religada.',nothing:'Nada a fazer.',
@@ -222,13 +229,15 @@ $('h').textContent=L.title;
 let SUG=[],last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[];
 $('gear').setAttribute('aria-label',L.settings);$('gear').title=L.settings;
 $('s-lbl').textContent=L.sLbl;$('s-unit').textContent=L.sUnit;$('s-save').textContent=L.save;$('s-cancel').textContent=L.cancel;
-$('gear').onclick=()=>{const f=$('sets');f.hidden=!f.hidden;if(!f.hidden){$('s-min').value=SET.suggest_idle_min;$('s-min').focus()}};
-$('s-cancel').onclick=()=>{$('s-min').blur();$('sets').hidden=true};
+$('s-ign-l').textContent=L.ignL;
+$('gear').onclick=()=>{const f=$('sets');f.hidden=!f.hidden;if(!f.hidden){$('s-min').value=SET.suggest_idle_min;
+ $('s-ign').value=(SET.bg_ignore||[]).join('\n');$('s-min').focus()}};
+$('s-cancel').onclick=()=>{document.activeElement&&document.activeElement.blur();$('sets').hidden=true};
 $('sets').onsubmit=async e=>{e.preventDefault();const v=Number($('s-min').value);
  try{const r=await fetch('api/settings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':CFG.token},
-  body:JSON.stringify({suggest_idle_min:v})});const j=await r.json().catch(()=>({}));
+  body:JSON.stringify({suggest_idle_min:v,bg_ignore:$('s-ign').value.split('\n').map(x=>x.trim()).filter(Boolean)})});const j=await r.json().catch(()=>({}));
   if(!r.ok){toast(errText(j.error||r.status));return}
-  SET=j.settings;$('s-min').blur();$('sets').hidden=true;toast(L.saved);load()}
+  SET=j.settings;document.activeElement&&document.activeElement.blur();$('sets').hidden=true;toast(L.saved);load()}
  catch(err){toast(L.offline)}};
 function ago(t){if(!t)return'';const s=Date.now()/1000-t;if(s<60)return L.now;const m=Math.round(s/60);
  const x=m<60?m+' '+L.min:(m<2880?Math.round(m/60)+' '+L.h:Math.round(m/1440)+' '+L.d);return L.ago.replace('{t}',x)}
@@ -245,24 +254,28 @@ function item(s,kind,job){
  const c=document.createElement('div');c.className='c';
  if(kind==='open'||kind==='suggest'){li.className=kind==='suggest'?'idle':s.status;const d=document.createElement('span');d.className='dot';t.append(d)}
  t.append(document.createTextNode(s.name||short(s.cwd)));
+ if(kind==='open'&&s.status==='agent'&&s.bg&&s.bg.length){const w=document.createElement('div');w.className='bgl';
+  w.textContent=bgCount(s.bg);m._bg=w}
  if(kind==='closed'&&s.was_busy){const bd=document.createElement('span');bd.className='badge';bd.textContent=L.wasBusy;t.append(bd)}
  c.textContent=(kind==='suggest'?L.idle.replace('{t}',dur(s.idle_s)):kind==='open'?ago(s.last):L.closedAt+' '+ago(s.closed_at))+' · '+short(s.cwd);
  if(kind==='suggest'){kind='open';s=Object.assign({status:'idle'},s)}
- m.append(t,c);li.append(m);
+ m.append(t,c);if(m._bg)m.append(m._bg);li.append(m);
  const running=job&&job.state==='running';
  const mine=running&&job.id===s.id;
  if(!s.protected){
   const rn=document.createElement('button');rn.type='button';rn.className='ren';rn.title=L.rename;rn.setAttribute('aria-label',L.rename);
   rn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
-  rn.disabled=running||(kind==='open'&&s.status!=='idle');
+  rn.disabled=running||(kind==='open'&&s.status!=='idle'&&s.status!=='agent');
   rn.onclick=()=>rename(s);
   li.append(rn);
   const b=document.createElement('button');b.type='button';
   b.className='btn '+(kind==='open'?'close':'reopen');
-  b.textContent=mine?(kind==='open'?L.closing:L.opening):(kind==='open'&&s.status==='busy'?L.busy:(kind==='open'?L.close:L.reopen));
+  b.textContent=mine?(kind==='open'?L.closing:L.opening):(kind==='open'&&s.status==='busy'?L.busy:kind==='open'&&s.status==='agent'?L.agentBusy:(kind==='open'?L.close:L.reopen));
   b.disabled=running;
   b.onclick=()=>{if(kind==='open'&&s.status!=='idle'){
-    modal(L.title,[para(L.runningQ.replace('{x}',s.name))],[{t:L.cancel2},{t:L.stopAnyway,c:'reopen',f:()=>act('close',s.id,true)}])}
+    const nodes=[para((s.status==='agent'?L.agentQ:L.runningQ).replace('{x}',s.name))];
+    if(s.status==='agent'&&s.bg&&s.bg.length){const w=document.createElement('div');w.className='bgl';w.textContent=bgText(s.bg);nodes.push(w)}
+    modal(L.title,nodes,[{t:L.cancel2},{t:L.stopAnyway,c:'reopen',f:()=>act('close',s.id,true)}])}
    else act(kind==='open'?'close':'reopen',s.id)};
   li.append(b)}
  return li}
@@ -316,6 +329,9 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 load();
 
 // ---------- modal and bottom buttons ----------
+function bgCount(bg){const a=bg.filter(b=>b.kind==='agent').length,c=bg.length-a,o=[];
+ if(a)o.push(a+' '+(a===1?L.bgAgent:L.bgAgents));if(c)o.push(c+' '+(c===1?L.bgCmd:L.bgCmds));return o.join(' · ')}
+function bgText(bg){return bg.map(b=>(b.kind==='agent'?L.bgAgent:L.bgCmd)+': '+(b.desc||b.id||'…')).join('\n')}
 function para(t){const p=document.createElement('p');p.textContent=t;return p}
 function modal(title,nodes,buttons,big){
  const m=$('modal');m.className='on'+(big?' big':'');$('mhead').textContent=title;
@@ -338,7 +354,8 @@ $('b-sug').onclick=async()=>{
  const busy=list.filter(x=>x.status!=='idle'),ids=list.map(x=>x.id);
  const ul=document.createElement('ul');ul.className='sl';
  for(const x of list){const li=document.createElement('li');const t=document.createElement('b');t.textContent=x.name;li.append(t);
-  if(x.status!=='idle'){const bd=document.createElement('span');bd.className='badge';bd.textContent=L.working;t.append(bd);
+  if(x.status!=='idle'){const bd=document.createElement('span');bd.className='badge';bd.textContent=x.status==='agent'?L.agentBusyS:L.working;t.append(bd);
+   if(x.status==='agent'&&x.bg&&x.bg.length){const g=document.createElement('div');g.className='bgl';g.textContent=bgText(x.bg);li.append(g)}
    const w=document.createElement('div');w.className='w';w.textContent=L.workingW;li.append(w)}
   ul.append(li)}
  const btns=[{t:L.cancel2},{t:L.closeN.replace('{n}',list.length),c:'reopen',
@@ -355,7 +372,12 @@ $('b-closeall').onclick=async()=>{
   const bids=c.busy.map(x=>x.id);
   const btns=[{t:L.cancel2},{t:L.allAnyway,c:'reopen',f:()=>bulk('api/close_all',{mode:'all',ids:c.ids,busy_ids:bids})}];
   if(idle)btns.splice(1,0,{t:L.onlyIdle+' ('+idle+')',f:()=>bulk('api/close_all',{mode:'idle',ids:c.ids})});
-  modal(L.closeAll,[para(c.busy.length===1?L.runningQ.replace('{x}',names):L.runningQn.replace('{x}',names))],btns)}
+  const ul=document.createElement('ul');ul.className='sl';
+  for(const x of c.busy){const li=document.createElement('li');const t=document.createElement('b');t.textContent=x.name;li.append(t);
+   const bd=document.createElement('span');bd.className='badge';bd.textContent=x.status==='agent'?L.agentBusyS:L.working;t.append(bd);
+   if(x.status==='agent'&&x.bg&&x.bg.length){const g=document.createElement('div');g.className='bgl';g.textContent=bgText(x.bg);li.append(g)}
+   ul.append(li)}
+  modal(L.closeAll,[para(c.busy.length===1?L.runningQ.replace('{x}',names):L.runningQn.replace('{x}',names)),ul],btns)}
  else modal(L.closeAll,[para(L.closeAllQ.replace('{n}',c.count))],[{t:L.cancel2},{t:L.closeAll,c:'reopen',f:()=>bulk('api/close_all',{mode:'all',ids:c.ids})}])};
 $('b-reopenall').onclick=()=>{if(!CLOSED.length){toast(L.nothing);return}
  modal(L.reopenAll,[para(L.reopenAllQ.replace('{n}',CLOSED.length))],[{t:L.cancel2},{t:L.reopenAll,c:'reopen',f:()=>bulk('api/reopen_all')}])};

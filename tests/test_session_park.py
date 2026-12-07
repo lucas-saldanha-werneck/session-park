@@ -65,6 +65,9 @@ class FakeMac:
     def alive(self, pid):
         return pid in self.alive_pids
 
+    def open_writes(self, pids):
+        return {k: v & set(pids) for k, v in getattr(self, "writes", {}).items() if v & set(pids)}
+
     def procs(self):
         return {100: (1, 1024, "zsh"), 150: (100, 2048, "node launcher"), 200: (150, 400 * 1024, "claude"),
                 201: (200, 10 * 1024, "mcp")}
@@ -108,6 +111,7 @@ class Base(unittest.TestCase):
         os.makedirs(os.path.join(self.cfg["claude_dir"], "sessions"))
         self.write_session(200, SID, "idle", "t1:@1.%1")
         self.mac = FakeMac(self.cfg)
+        sp.BG_CACHE.update(key=None)
 
     def write_session(self, pid, sid, status, tmux, kind="interactive", name="Proj", cwd=None):
         with open(os.path.join(self.cfg["claude_dir"], "sessions", f"{pid}.json"), "w") as f:
@@ -277,7 +281,7 @@ class TestServer(Base):
             urllib.request.urlopen(req)
         self.assertEqual(e.exception.code, 403)  # no CSRF token
         req.add_header("X-CSRF-Token", tok)
-        self.assertEqual(json.load(urllib.request.urlopen(req))["settings"], {"suggest_idle_min": 30})
+        self.assertEqual(json.load(urllib.request.urlopen(req))["settings"], {"suggest_idle_min": 30, "bg_ignore": ["lavish-axi poll"]})
         self.assertEqual(json.load(urllib.request.urlopen(base + "/api/load?range=7d")), {"available": False})
         req = urllib.request.Request(base + "/api/rename", data=json.dumps({"id": SID, "name": "x"}).encode(),
                                      method="POST", headers={"Content-Type": "application/json"})
@@ -614,6 +618,108 @@ class TestPage(unittest.TestCase):
         self.assertNotIn("user-scalable", self.html)
 
 
+class TestBackground(Base):
+    def sub(self, aid, lines, desc="Fix the page"):
+        d = os.path.join(self.cfg["claude_dir"], "projects", "p", SID, "subagents")
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(self.cfg["claude_dir"], "projects", "p", SID + ".jsonl"), "a").close()
+        with open(os.path.join(d, f"agent-{aid}.jsonl"), "w") as f:
+            for m in lines:
+                f.write(json.dumps(m) + "\n")
+        with open(os.path.join(d, f"agent-{aid}.meta.json"), "w") as f:
+            json.dump({"description": desc}, f)
+
+    RUNNING = [{"type": "user", "message": {"content": "go"}},
+               {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "t"}]}}]
+    DONE = RUNNING + [{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}},
+                      {"type": "assistant", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}}]
+
+    def test_running_subagent_makes_an_idle_session_busy(self):
+        self.sub("a1", self.RUNNING)
+        s = sp.open_sessions(self.cfg, self.mac)[0]
+        self.assertEqual(s["status"], "agent")
+        self.assertEqual(s["bg"], [{"kind": "agent", "id": "a1", "desc": "Fix the page"}])
+        self.mac.t = 1700000000 + 60 * 60
+        sp.BG_CACHE.update(key=None)
+        st = sp.state(self.cfg, self.mac)
+        self.assertEqual(st["suggest"], [])                              # never suggested
+        self.assertEqual(st["open"][0]["bg"][0]["desc"], "Fix the page")
+        self.assertRaises(sp.Refused, sp.close_session, self.cfg, self.mac, SID)   # needs force like a busy one
+
+    def test_finished_or_killed_subagent_does_not_count(self):
+        self.sub("a1", self.DONE)
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "idle")
+        self.sub("a2", self.RUNNING)
+        with open(os.path.join(self.cfg["claude_dir"], "projects", "p", SID + ".jsonl"), "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"content":
+                    "<task-notification> <task-id>a2</task-id> <status>killed</status></task-notification>"}}) + "\n")
+        sp.BG_CACHE.update(key=None)
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "idle")
+
+    def test_subagent_from_before_the_process_started_does_not_count(self):
+        self.sub("a1", self.RUNNING)
+        with open(os.path.join(self.cfg["claude_dir"], "sessions", "200.json")) as f:
+            d = json.load(f)
+        d["startedAt"] = (time.time() + 3600) * 1000
+        with open(os.path.join(self.cfg["claude_dir"], "sessions", "200.json"), "w") as f:
+            json.dump(d, f)
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "idle")
+
+    def test_background_command_counts_unless_ignored(self):
+        self.mac.procs = lambda: {100: (1, 1, "zsh"), 150: (100, 1, "node launcher"), 200: (150, 1, "claude"),
+                                  300: (200, 1, "/bin/zsh -c source /s.sh && export TOKEN=secret && eval 'gh run watch 5 | grep '\\''ok'\\''' < /dev/null && pwd -P >| /tmp/x"),
+                                  301: (300, 1, "gh run watch 5"),
+                                  310: (200, 1, "/bin/zsh -c eval 'npx -y lavish-axi poll x'"),
+                                  311: (310, 1, "node /x/lavish-axi poll x"), 400: (1, 1, "other")}
+        self.mac.writes = {"/tmp/k/s/tasks/bcmd.output": {300, 301}, "/tmp/k/s/tasks/blav.output": {310, 311},
+                           "/tmp/k/s/other.log": {301}, "/tmp/elsewhere/tasks/bzz.output": {400}}
+        s = sp.open_sessions(self.cfg, self.mac)[0]
+        self.assertEqual((s["status"], s["bg"]), ("agent", [{"kind": "command", "id": "bcmd", "desc": "gh run watch 5 | grep 'ok'"}]))
+        self.mac.writes.pop("/tmp/k/s/tasks/bcmd.output")
+        sp.BG_CACHE.update(key=None)
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "idle")   # only lavish left: ignored
+
+    def turn(self, pending=None, ts="2023-11-14T22:20:00Z"):
+        os.makedirs(os.path.join(self.cfg["claude_dir"], "projects", "p"), exist_ok=True)
+        m = {"type": "system", "subtype": "turn_duration", "timestamp": ts}
+        if pending:
+            m["pendingBackgroundAgentCount"] = pending
+        with open(os.path.join(self.cfg["claude_dir"], "projects", "p", SID + ".jsonl"), "a") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n" + json.dumps(m) + "\n")
+
+    def test_turn_end_count_wins_over_files(self):
+        self.write_session(200, SID, "busy", "t1:@1.%1")       # status set at 1700000000 = 2023-11-14T22:13:20Z
+        self.sub("a1", self.RUNNING)
+        self.sub("a2", self.RUNNING, desc="Older one")
+        self.turn(pending=1)                                   # ended after the status was set, 1 agent left
+        s = sp.open_sessions(self.cfg, self.mac)[0]
+        self.assertEqual((s["status"], len(s["bg"])), ("agent", 1))
+
+    def test_stale_busy_with_nothing_left_is_idle(self):
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        self.sub("a1", self.DONE)
+        self.turn()
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "idle")
+
+    def test_busy_set_after_the_turn_ended_stays_busy(self):
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        self.turn(ts="2023-11-14T22:00:00Z")                  # before the status change: a new turn is running
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "busy")
+
+    def test_turn_running_keeps_busy(self):
+        self.write_session(200, SID, "busy", "t1:@1.%1")
+        self.turn()
+        with open(os.path.join(self.cfg["claude_dir"], "projects", "p", SID + ".jsonl"), "a") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "next"}}) + "\n")
+        self.assertEqual(sp.open_sessions(self.cfg, self.mac)[0]["status"], "busy")
+
+    def test_bg_ignore_setting(self):
+        self.assertEqual(sp.save_setting(self.cfg, "bg_ignore", [" lavish-axi poll ", "", "tail -f"]),
+                         ["lavish-axi poll", "tail -f"])
+        self.assertRaises(sp.Refused, sp.save_setting, self.cfg, "bg_ignore", "x")
+        self.assertRaises(sp.Refused, sp.save_setting, self.cfg, "bg_ignore", [1])
+
+
 class TestPackaging(unittest.TestCase):
     def test_versions_match(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -629,7 +735,7 @@ class TestSuggest(Base):
         st = sp.state(self.cfg, self.mac)
         self.assertEqual([x["id"] for x in st["suggest"]], [SID])
         self.assertEqual(st["suggest"][0]["idle_s"], 660)
-        self.assertEqual(st["settings"], {"suggest_idle_min": 10})
+        self.assertEqual(st["settings"], {"suggest_idle_min": 10, "bg_ignore": ["lavish-axi poll"]})
 
     def test_recent_busy_or_protected_is_not(self):
         self.mac.t = 1700000000 + 9 * 60
