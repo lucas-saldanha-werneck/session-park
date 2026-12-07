@@ -274,7 +274,7 @@ def type_line(mac, s, text):
     if info[2] != "0":
         raise Refused("no_prompt")
     prompt_is_empty(mac.tmux("capture-pane", "-p", "-t", s["pane"]).stdout)
-    r = mac.tmux("send-keys", "-t", s["pane"], "-l", text)
+    r = mac.tmux("send-keys", "-t", s["pane"], "-l", "--", text)
     if r.returncode != 0:
         raise Refused("not_found")
     mac.sleep(0.3)
@@ -518,8 +518,12 @@ def close_session(cfg, mac, sid, progress=lambda m: None, force=False):
     log(cfg, f"close {sid[:8]} {s['name']!r} tmux={s['tmux']} window={win and win['window']} bounds={entry['bounds']} rss={ram}MB")
     # Last check right before stopping: a reply may have started meanwhile.
     again = {x["id"]: x for x in open_sessions(cfg, mac)}.get(sid)
-    if again and again["status"] != "idle" and force and not entry.get("was_busy"):
-        entry["was_busy"], entry["was_busy_at"] = True, mac.now()
+    if again and force and (again["status"] != "idle") != bool(entry.get("was_busy")):
+        if again["status"] != "idle":      # started working since the first look
+            entry["was_busy"], entry["was_busy_at"] = True, mac.now()
+        else:                              # finished meanwhile: nothing to resume
+            entry.pop("was_busy", None)
+            entry.pop("was_busy_at", None)
         save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid] + [entry])
     if not again or (again["status"] != "idle" and not force):
         save_closed(cfg, [x for x in items if x["id"] != sid])
@@ -633,18 +637,23 @@ def busy_open(cfg, mac):
             if not s["protected"] and s["status"] != "idle"]
 
 
-def close_all(cfg, mac, mode, progress=lambda m: None):
-    """mode "all": every open, unprotected session (busy ones too, marked was_busy); "idle": only idle ones.
-    Stops at the first iterm_no_answer (a permission prompt on screen), like a single close."""
-    todo = [s for s in open_sessions(cfg, mac) if not s["protected"] and (mode == "all" or s["status"] == "idle")]
+def close_all(cfg, mac, mode, ids, busy_ids=(), progress=lambda m: None):
+    """Close the sessions the user saw (`ids`), unprotected and still open. mode "idle": only the idle ones.
+    Only ids in `busy_ids` (shown to the user as working) may be stopped while working; any other one that started
+    working since is refused. Stops at the first iterm_no_answer, and when the page asks to stop."""
+    ids, busy_ids = set(ids), set(busy_ids)
+    todo = [s for s in open_sessions(cfg, mac) if s["id"] in ids and not s["protected"]
+            and (mode == "all" or s["status"] == "idle")]
     done, failed = [], []
     for i, s in enumerate(todo, 1):
-        progress(f"{i}/{len(todo)} {s['name']}")
+        if progress(f"{i}/{len(todo)} {s['name']}"):
+            failed += [{"id": x["id"], "name": x["name"], "error": "stopped"} for x in todo[i - 1:]]
+            break
         try:
-            r = close_session(cfg, mac, s["id"], force=(mode == "all"))
+            r = close_session(cfg, mac, s["id"], force=(mode == "all" and s["id"] in busy_ids))
             done.append({"id": s["id"], "name": s["name"], "ram_mb": r["ram_mb"], "was_busy": r["was_busy"]})
-        except Refused as e:
-            failed.append({"id": s["id"], "name": s["name"], "error": str(e)})
+        except Exception as e:  # noqa: BLE001 - one failure must not skip the rest
+            failed.append({"id": s["id"], "name": s["name"], "error": str(e) if isinstance(e, Refused) else f"{type(e).__name__}: {e}"[:200]})
             if str(e) == "iterm_no_answer":
                 break
     log(cfg, f"close all ({mode}): closed {len(done)}, failed {len(failed)}")
@@ -657,12 +666,14 @@ def reopen_all(cfg, mac, progress=lambda m: None):
     done, failed = [], []
     for i, e in enumerate(todo, 1):
         name = e.get("name") or os.path.basename(e.get("cwd") or "")
-        progress(f"{i}/{len(todo)} {name}")
+        if progress(f"{i}/{len(todo)} {name}"):
+            failed += [{"id": x["id"], "name": x.get("name"), "error": "stopped"} for x in todo[i - 1:]]
+            break
         try:
             r = reopen_session(cfg, mac, e["id"])
             done.append({"id": e["id"], "name": name, "resumed": r["resumed"]})
-        except Refused as ex:
-            failed.append({"id": e["id"], "name": name, "error": str(ex)})
+        except Exception as ex:  # noqa: BLE001
+            failed.append({"id": e["id"], "name": name, "error": str(ex) if isinstance(ex, Refused) else f"{type(ex).__name__}: {ex}"[:200]})
     log(cfg, f"reopen all: reopened {len(done)}, failed {len(failed)}")
     return {"reopened": done, "failed": failed}
 
@@ -886,7 +897,7 @@ def parse_groups(out):
         return None
     if not isinstance(g, dict):
         return None
-    lst = lambda k: [str(x) for x in g.get(k) or [] if isinstance(x, (str, int, float))][:40]  # noqa: E731
+    lst = lambda k: [str(x) for x in (g.get(k) if isinstance(g.get(k), list) else []) if isinstance(x, (str, int, float))][:40]  # noqa: E731
     n = g.get("not_affect")
     return {"verdict": str(g.get("verdict") or ""), "may_break": lst("may_break"), "improves": lst("improves"),
             "news": lst("news"), "not_affect": n if isinstance(n, int) and not isinstance(n, bool) else None}
@@ -939,19 +950,35 @@ class Updater:
         if info["newer"] and info["lines"] and self.cfg.get("classify_cmd"):
             info["step"] = "classifying"
             lang = "Brazilian Portuguese" if self.cfg.get("lang") == "pt" else "English"
-            r = self.runner([os.path.expanduser(self.cfg["classify_cmd"]), "-p",
-                             CLASSIFY_PROMPT.format(lang=lang, report=text[:60000])], timeout=420)
+            # the report is untrusted text: no tools, no MCP servers, nothing saved, run from an empty folder
+            empty = tempfile.mkdtemp(prefix="session-park-classify-")
+            try:
+                r = self.runner([os.path.expanduser(self.cfg["classify_cmd"]), "-p", "--tools", "", "--strict-mcp-config",
+                                 "--no-session-persistence", CLASSIFY_PROMPT.format(lang=lang, report=text[:60000])],
+                                timeout=420, cwd=empty)
+            finally:
+                try:
+                    os.rmdir(empty)
+                except OSError:
+                    pass
             info["groups"] = parse_groups(r.stdout or "")
             if info["groups"] is None:
                 info["classify_error"] = ((r.stderr or r.stdout or "").strip()[-300:]) or "no answer"
         info["state"] = "ready"
 
-    def update(self, force=False):
+    def update(self, force=False, target=""):
         if not self.available():
             raise Refused("no_update_cmd")
-        return self._start("updating", lambda info: self._update(info, force))
+        if target and self.info.get("target") and target != self.info.get("target"):
+            raise Refused("check_again")
+        return self._start("updating", lambda info: self._update(info, force, target))
 
-    def _update(self, info, force):
+    def _update(self, info, force, target=""):
+        if target:   # a newer release since the check would be installed without being read: check again
+            now = parse_report(self._report())
+            if now["target"] and now["target"] != target:
+                info.update(state="error", msg="check_again")
+                return
         cmd = [os.path.expanduser(self.cfg["update_cmd"])]
         cmd += list(self.cfg.get("update_force_args") or []) if force else []
         dry = bool(self.cfg.get("update_dry_run"))
@@ -960,9 +987,17 @@ class Updater:
         log(self.cfg, f"update: {' '.join(cmd)}")
         p = self.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
                        bufsize=1, cwd=HOME)
-        for line in p.stdout:
-            info["log"].append(line.rstrip("\n")[:500])
-            del info["log"][:-1500]
+        dog = threading.Timer(1800, lambda: (info["log"].append("(stopped after 30 min)"), p.kill()))
+        dog.daemon = True
+        dog.start()
+        try:
+            for line in p.stdout:
+                info["log"].append(line.rstrip("\n")[:500])
+                del info["log"][:-1500]
+        finally:
+            dog.cancel()
+            if p.poll() is None:
+                p.kill()
         info["rc"] = p.wait()
         try:
             info["new_version"] = parse_report(self._report())["installed"]
@@ -1027,6 +1062,12 @@ class Jobs:
     def running(self):
         return bool(self.job and self.job["state"] == "running")
 
+    def cancel(self):
+        if self.running():
+            self.job["cancel"] = True
+            return True
+        return False
+
     def start(self, action, sid, fn):
         with self.lock:
             if self.job and self.job["state"] == "running":
@@ -1037,8 +1078,11 @@ class Jobs:
 
         def go():
             try:
+                def prog(m):
+                    job["step"] = m
+                    return bool(job.get("cancel"))
                 with LOCK:      # no rename or forget while a close/reopen runs
-                    job["result"] = fn(lambda m: job.__setitem__("step", m))
+                    job["result"] = fn(prog)
                 job["state"] = "ok"
             except Refused as e:
                 job["state"], job["msg"] = "refused", str(e)
@@ -1127,20 +1171,28 @@ def serve(cfg, mac=None):
                     return self.send(400, {"error": str(e)})
                 log(cfg, f"settings {out}")
                 return self.send(200, {"ok": True, "settings": {k: cfg.get(k) for k in SETTINGS}})
+            if path == "/api/cancel":
+                return self.send(200, {"ok": jobs.cancel()})
             if path in ("/api/update/check", "/api/update/apply"):
                 if not updater.available():
                     return self.send(404, {"error": "no_update_cmd"})
-                ok = updater.check() if path.endswith("check") else updater.update(bool(body.get("force")))
+                try:
+                    ok = updater.check() if path.endswith("check") else updater.update(bool(body.get("force")),
+                                                                                       str(body.get("target") or ""))
+                except Refused as e:
+                    return self.send(409, {"error": str(e)})
                 return self.send(202 if ok else 409, {"ok": ok} if ok else {"error": "job_running"})
             if path in ("/api/close_all", "/api/reopen_all"):
                 mode = body.get("mode")
                 if path == "/api/close_all" and mode == "check":
-                    return self.send(200, {"busy": busy_open(cfg, mac),
-                                           "count": len([s for s in open_sessions(cfg, mac) if not s["protected"]])})
-                if path == "/api/close_all" and mode not in ("all", "idle"):
-                    return self.send(400, {"error": "bad mode"})
-                fn = (lambda p: close_all(cfg, mac, mode, p)) if path == "/api/close_all" else \
-                    (lambda p: reopen_all(cfg, mac, p))  # noqa: E731
+                    ids = [s["id"] for s in open_sessions(cfg, mac) if not s["protected"]]
+                    return self.send(200, {"busy": busy_open(cfg, mac), "ids": ids, "count": len(ids)})
+                ids, busy = body.get("ids"), body.get("busy_ids") or []
+                if path == "/api/close_all" and (mode not in ("all", "idle") or not isinstance(ids, list)
+                                                 or not isinstance(busy, list)):
+                    return self.send(400, {"error": "bad request"})
+                fn = (lambda p: close_all(cfg, mac, mode, [str(x) for x in ids], [str(x) for x in busy], p)) \
+                    if path == "/api/close_all" else (lambda p: reopen_all(cfg, mac, p))  # noqa: E731
                 if not jobs.start(path.rsplit("/", 1)[1], "", fn):
                     return self.send(409, {"error": "job_running"})
                 return self.send(202, {"ok": True})

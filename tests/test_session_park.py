@@ -312,7 +312,7 @@ class TestRename(Base):
     def test_open_idle_session_is_renamed_through_its_pane(self):
         res = sp.rename_session(self.cfg, self.mac, SID, "  New   name ")
         self.assertEqual(res, {"name": "New name", "confirmed": True})
-        self.assertIn(("tmux", "send-keys", "-t", "%1", "-l", "/rename New name"), self.mac.calls)
+        self.assertIn(("tmux", "send-keys", "-t", "%1", "-l", "--", "/rename New name"), self.mac.calls)
         self.assertIn(("tmux", "send-keys", "-t", "%1", "Enter"), self.mac.calls)
 
     def test_refused_when_busy_draft_or_no_prompt(self):
@@ -394,7 +394,7 @@ class TestBulkAndResume(Base):
         self.screen_ok()
         res = sp.reopen_session(self.cfg, self.mac, SID, wait_s=5)
         self.assertTrue(res["resumed"])
-        self.assertIn(("tmux", "send-keys", "-t", "%1", "-l", "seguir"), self.mac.calls)
+        self.assertIn(("tmux", "send-keys", "-t", "%1", "-l", "--", "seguir"), self.mac.calls)
         self.assertEqual(sp.load_closed(self.cfg), [])      # flag gone with the entry
 
     def test_reopen_of_an_idle_one_types_nothing(self):
@@ -408,15 +408,22 @@ class TestBulkAndResume(Base):
     def test_close_all_modes(self):
         self.write_session(200, SID, "busy", "t1:@1.%1")
         self.assertEqual([b["id"] for b in sp.busy_open(self.cfg, self.mac)], [SID])
-        res = sp.close_all(self.cfg, self.mac, "idle")
+        res = sp.close_all(self.cfg, self.mac, "idle", [SID])
         self.assertEqual((res["closed"], res["failed"]), ([], []))
-        res = sp.close_all(self.cfg, self.mac, "all")
+        res = sp.close_all(self.cfg, self.mac, "all", [SID])                # busy but not shown as busy: refused
+        self.assertEqual(res["failed"][0]["error"], "busy")
+        self.assertEqual(sp.close_all(self.cfg, self.mac, "all", [SID2], [SID2])["closed"], [])   # not in the list
+        res = sp.close_all(self.cfg, self.mac, "all", [SID], [SID])
         self.assertEqual([c["id"] for c in res["closed"]], [SID])
         self.assertTrue(res["closed"][0]["was_busy"])
 
+    def test_close_all_can_be_stopped(self):
+        res = sp.close_all(self.cfg, self.mac, "all", [SID], progress=lambda m: True)
+        self.assertEqual((res["closed"], res["failed"][0]["error"]), ([], "stopped"))
+
     def test_close_all_stops_when_iterm_does_not_answer(self):
         self.mac.osa = lambda script, timeout=20: cp("", 1, "no answer")
-        res = sp.close_all(self.cfg, self.mac, "all")
+        res = sp.close_all(self.cfg, self.mac, "all", [SID])
         self.assertEqual(res["failed"][0]["error"], "iterm_no_answer")
         self.assertEqual(sp.load_closed(self.cfg), [])
 
@@ -475,8 +482,9 @@ class TestUpdater(unittest.TestCase):
         info = self.wait(u)
         self.assertEqual(info["state"], "ready")
         self.assertEqual(info["groups"]["improves"], ["i"])
-        self.assertEqual(self.calls[1][:2], ["claude", "-p"])
-        self.assertIn("Brazilian Portuguese", self.calls[1][2])
+        self.assertEqual(self.calls[1][:4], ["claude", "-p", "--tools", ""])
+        self.assertIn("--strict-mcp-config", self.calls[1])
+        self.assertIn("Brazilian Portuguese", self.calls[1][-1])
 
     def test_up_to_date_skips_the_sorting(self):
         rep = self.REPORT.replace("2.1.302 (latest)", "2.1.300 (latest)")
@@ -495,6 +503,9 @@ class TestUpdater(unittest.TestCase):
 
             def wait(s):
                 return 0
+
+            def poll(s):
+                return 0
         u = sp.Updater(self.cfg(), runner=self.runner(self.REPORT, ""), popen=P)
         self.assertTrue(u.update(force=True))
         info = self.wait(u)
@@ -505,6 +516,17 @@ class TestUpdater(unittest.TestCase):
         u = sp.Updater(self.cfg(update_cmd=""))
         self.assertFalse(u.available())
         self.assertRaises(sp.Refused, u.update)
+
+    def test_update_refused_when_a_newer_version_came_out(self):
+        u = sp.Updater(self.cfg(), runner=self.runner(self.REPORT, ""))
+        u.info = {"state": "ready", "target": "2.1.301"}
+        self.assertRaises(sp.Refused, u.update, False, "2.1.300")
+        self.assertTrue(u.update(False, "2.1.301"))      # the script now says 2.1.302: stops before running
+        info = self.wait(u)
+        self.assertEqual((info["state"], info["msg"]), ("error", "check_again"))
+
+    def test_groups_must_be_lists(self):
+        self.assertEqual(sp.parse_groups('{"may_break": "abc", "news": {"a": 1}}')["may_break"], [])
 
 
 class TestPackaging(unittest.TestCase):
