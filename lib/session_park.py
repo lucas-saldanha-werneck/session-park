@@ -8,9 +8,12 @@ Control (the user's `claude` command creates the tmux session, as when they open
 
 Python 3.9+ standard library only (macOS ships 3.9 as /usr/bin/python3).
 """
-import json, os, re, secrets, shlex, signal, subprocess, sys, threading, time
+import json, math, os, re, secrets, shlex, signal, subprocess, sys, tempfile, threading, time
 
 HOME = os.path.expanduser("~")
+# One writer at a time for the state and config files and for keys typed into a pane (the server is threaded).
+LOCK = threading.RLock()
+CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
 VERSION = "0.2.0"
 
@@ -74,7 +77,7 @@ def run(cmd, timeout=30, **kw):
 
 def save_setting(cfg, key, value):
     """Validate one page setting, write it into the config file (other keys kept) and into cfg."""
-    if key not in SETTINGS or isinstance(value, bool) or not isinstance(value, (int, float)):
+    if key not in SETTINGS or isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise Refused("bad_setting")
     lo, hi = SETTINGS[key]
     value = int(value)
@@ -96,11 +99,18 @@ def save_setting(cfg, key, value):
 
 def write_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.tmp{os.getpid()}"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=1)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=1)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def log(cfg, msg):
@@ -223,7 +233,8 @@ def rc_url(bridge):
 def clean_name(name):
     """A session name the page may set: one line, printable, 1-80 characters."""
     name = " ".join(str(name or "").split())
-    if not name or len(name) > 80 or any(ord(c) < 32 or ord(c) == 127 for c in name):
+    # a leading "-" would reach `claude` as an option on Reopen (shlex.quote leaves it bare)
+    if not name or len(name) > 80 or name.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in name):
         raise Refused("bad_name")
     return name
 
@@ -246,6 +257,15 @@ def rename_session(cfg, mac, sid, name, wait_s=10):
     Claude app through Remote Control, then wait for the session file to show the new name. Closed session: change
     the saved name, used by Reopen (`--remote-control {name} -n {name}`)."""
     name = clean_name(name)
+    if not LOCK.acquire(timeout=1):
+        raise Refused("job_running")
+    try:
+        return _rename(cfg, mac, sid, name, wait_s)
+    finally:
+        LOCK.release()
+
+
+def _rename(cfg, mac, sid, name, wait_s):
     s = {x["id"]: x for x in open_sessions(cfg, mac)}.get(sid)
     if not s:
         items = load_closed(cfg)
@@ -264,6 +284,12 @@ def rename_session(cfg, mac, sid, name, wait_s=10):
         raise Refused("not_found")
     if s["name"] == name:
         return {"name": name, "confirmed": True}
+    # the pane must still be this session's, run this Claude, and not be in copy mode
+    info = mac.tmux("display-message", "-p", "-t", s["pane"], "#{session_name}|#{pane_pid}|#{pane_in_mode}").stdout.strip().split("|")
+    if len(info) != 3 or info[0] != s["tmux"] or not info[1].isdigit() or s["pid"] not in tree(mac.procs(), int(info[1])):
+        raise Refused("not_found")
+    if info[2] != "0":
+        raise Refused("no_prompt")
     prompt_is_empty(mac.tmux("capture-pane", "-p", "-t", s["pane"]).stdout)
     r = mac.tmux("send-keys", "-t", s["pane"], "-l", f"/rename {name}")
     if r.returncode != 0:
@@ -556,6 +582,15 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90):
 
 
 def forget(cfg, sid):
+    if not LOCK.acquire(timeout=1):
+        raise Refused("job_running")
+    try:
+        return _forget(cfg, sid)
+    finally:
+        LOCK.release()
+
+
+def _forget(cfg, sid):
     items = load_closed(cfg)
     if not any(x["id"] == sid for x in items):
         raise Refused("not_found")
@@ -606,6 +641,7 @@ class LoadLog:
         self.pos = 0
         self.ino = None
         self.mtime = None
+        self.head = None
         self.lock = threading.Lock()
 
     def refresh(self):
@@ -614,9 +650,16 @@ class LoadLog:
         except OSError:
             return False
         # rotated or pruned (new inode, shorter, or rewritten with no growth): read again from the top
-        if st.st_ino != self.ino or st.st_size < self.pos or (st.st_size == self.pos and st.st_mtime_ns != self.mtime):
+        head = b""
+        try:
+            with open(self.path, "rb") as f:
+                head = f.read(64)
+        except OSError:
+            pass
+        if (st.st_ino != self.ino or st.st_size < self.pos or head != self.head
+                or (st.st_size == self.pos and st.st_mtime_ns != self.mtime)):
             self.rows, self.pos, self.ino, self.last = [], 0, st.st_ino, None
-        self.mtime = st.st_mtime_ns
+        self.mtime, self.head = st.st_mtime_ns, head
         if st.st_size == self.pos:
             return True
         with open(self.path, "rb") as f:
@@ -628,12 +671,12 @@ class LoadLog:
             try:
                 m = json.loads(line)
                 ts = int(m["ts"])
-            except (ValueError, KeyError, TypeError):
+                fp = _num(m.get("mem_free_pct"))
+                row = (ts, _num(m.get("cpu_pct")), None if fp is None else 100 - fp, _num(m.get("mem_pressure")),
+                       _num(m.get("swap_used_mb")), _num(m.get("mem_used_mb")), _load1(m))
+            except (ValueError, KeyError, TypeError, OverflowError, AttributeError):
                 continue
-            fp = _num(m.get("mem_free_pct"))
-            load = m.get("load") or [None]
-            self.rows.append((ts, _num(m.get("cpu_pct")), None if fp is None else 100 - fp, _num(m.get("mem_pressure")),
-                              _num(m.get("swap_used_mb")), _num(m.get("mem_used_mb")), _num(load[0])))
+            self.rows.append(row)
             self.last = m
         cut = time.time() - 8 * 86400
         if self.rows and self.rows[0][0] < cut:
@@ -676,19 +719,25 @@ def downsample(rows, step):
     return out
 
 
+def _load1(m):
+    load = m.get("load")
+    return _num(load[0]) if isinstance(load, list) and load else None
+
+
 def current(m):
     """The latest measurement for the big numbers, and apps now (memory and CPU lists merged per app)."""
     if not m:
         return None
     apps = {}
-    for a in (m.get("mem_top") or []) + (m.get("cpu_top") or []):
+    tops = [m.get("mem_top"), m.get("cpu_top")]
+    for a in [a for t in tops if isinstance(t, list) for a in t]:
         if isinstance(a, dict) and a.get("app"):
             apps[str(a["app"])] = {"app": str(a["app"]), "mb": _num(a.get("mb")) or 0, "cpu": _num(a.get("cpu")) or 0,
                                    "n": _num(a.get("n")) or 0}
     keys = ("ts", "cpu_pct", "mem_used_mb", "mem_total_mb", "mem_app_mb", "mem_wired_mb", "mem_compressed_mb",
             "mem_free_pct", "mem_pressure", "swap_used_mb", "swap_total_mb")
     out = {k: _num(m.get(k)) for k in keys}
-    out["load1"] = _num((m.get("load") or [None])[0])
+    out["load1"] = _load1(m)
     out["apps"] = sorted(apps.values(), key=lambda a: -a["mb"])
     return out
 
@@ -728,7 +777,7 @@ def check_request(cfg, method, headers, tok):
         if mail not in [x.lower() for x in cfg["access_emails"]]:
             return "access"
     if method == "POST":
-        if not secrets.compare_digest(headers.get("X-CSRF-Token") or "", tok):
+        if not secrets.compare_digest((headers.get("X-CSRF-Token") or "").encode(), tok.encode()):
             return "csrf"
         origin = headers.get("Origin")
         if origin:
@@ -745,6 +794,9 @@ class Jobs:
         self.lock = threading.Lock()
         self.job = None
 
+    def running(self):
+        return bool(self.job and self.job["state"] == "running")
+
     def start(self, action, sid, fn):
         with self.lock:
             if self.job and self.job["state"] == "running":
@@ -755,7 +807,8 @@ class Jobs:
 
         def go():
             try:
-                job["result"] = fn(lambda m: job.__setitem__("step", m))
+                with LOCK:      # no rename or forget while a close/reopen runs
+                    job["result"] = fn(lambda m: job.__setitem__("step", m))
                 job["state"] = "ok"
             except Refused as e:
                 job["state"], job["msg"] = "refused", str(e)
@@ -824,7 +877,7 @@ def serve(cfg, mac=None):
             if why:
                 return self.send(403, {"error": why})
             try:
-                n = min(int(self.headers.get("Content-Length") or 0), 4096)
+                n = max(0, min(int(self.headers.get("Content-Length") or 0), 4096))
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
@@ -833,7 +886,10 @@ def serve(cfg, mac=None):
             path = self.path.split("?")[0]
             if path == "/api/settings":
                 try:
-                    out = {k: save_setting(cfg, k, v) for k, v in body.items()}
+                    with CONFIG_LOCK:
+                        if any(k not in SETTINGS for k in body):
+                            raise Refused("bad_setting")
+                        out = {k: save_setting(cfg, k, v) for k, v in body.items()}
                 except Refused as e:
                     return self.send(400, {"error": str(e)})
                 log(cfg, f"settings {out}")
@@ -842,7 +898,7 @@ def serve(cfg, mac=None):
             if not re.fullmatch(r"[0-9a-f-]{36}", sid):
                 return self.send(400, {"error": "bad id"})
             if path == "/api/rename":
-                if jobs.job and jobs.job["state"] == "running":
+                if jobs.running():
                     return self.send(409, {"error": "job_running"})
                 try:
                     return self.send(200, rename_session(cfg, mac, sid, body.get("name")))

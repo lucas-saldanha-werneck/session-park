@@ -293,9 +293,12 @@ class TestRename(Base):
     def setUp(self):
         super().setUp()
         self.draft = ""
+        self.pane_info = "t1|100|0"
         real = self.mac.tmux
 
         def tmux(*args):
+            if args[0] == "display-message":
+                return cp(self.pane_info + "\n")
             if args[0] == "capture-pane":
                 real(*args)
                 return cp(SCREEN.format(draft=self.draft))
@@ -325,8 +328,17 @@ class TestRename(Base):
         self.assertEqual(str(e.exception), "busy")
 
     def test_unconfirmed_when_the_name_does_not_change(self):
-        self.mac.tmux = lambda *a: cp(SCREEN.format(draft="")) if a[0] == "capture-pane" else FakeMac.tmux(self.mac, *a)
+        self.mac.tmux = lambda *a: (cp(SCREEN.format(draft="")) if a[0] == "capture-pane" else
+                                    cp("t1|100|0") if a[0] == "display-message" else FakeMac.tmux(self.mac, *a))
         self.assertEqual(sp.rename_session(self.cfg, self.mac, SID, "Other", wait_s=1)["confirmed"], False)
+
+    def test_refused_when_the_pane_is_not_this_session_or_in_copy_mode(self):
+        for info, why in (("other|100|0", "not_found"), ("t1|999|0", "not_found"), ("t1|100|1", "no_prompt")):
+            self.pane_info = info
+            with self.assertRaises(sp.Refused) as e:
+                sp.rename_session(self.cfg, self.mac, SID, "X")
+            self.assertEqual(str(e.exception), why)
+        self.assertFalse(any(c[:2] == ("tmux", "send-keys") for c in self.mac.calls))
 
     def test_closed_session_rename_changes_the_saved_name(self):
         sp.save_closed(self.cfg, [{"id": SID2, "name": "old", "cwd": self.tmp, "closed_at": 1}])
@@ -334,7 +346,7 @@ class TestRename(Base):
         self.assertEqual(sp.load_closed(self.cfg)[0]["name"], "new")
 
     def test_bad_names(self):
-        for bad in ("", "   ", "a" * 81, "x\x07y", None):
+        for bad in ("", "   ", "a" * 81, "x\x07y", None, "--dangerously-skip-permissions", "-n"):
             self.assertRaises(sp.Refused, sp.clean_name, bad)
 
     def test_rc_url(self):
@@ -387,7 +399,7 @@ class TestSuggest(Base):
         self.assertEqual(data["suggest_idle_min"], 25)
         self.assertEqual(data["access_emails"], ["me@example.com"])   # other keys kept
         self.assertEqual(sp.load_config(self.cfg["config_file"])["suggest_idle_min"], 25)
-        for bad in (0, 1441, "10", True, None):
+        for bad in (0, 1441, "10", True, None, float("nan"), float("inf")):
             with self.assertRaises(sp.Refused):
                 sp.save_setting(self.cfg, "suggest_idle_min", bad)
         with self.assertRaises(sp.Refused):
@@ -427,6 +439,15 @@ class TestLoad(unittest.TestCase):
         with open(self.path, "a") as f:
             f.write('{"ts": 1')
         self.assertEqual(len(lg.series("1h", now)["points"]), 3)
+
+    def test_odd_lines_are_skipped(self):
+        now = 1_800_000_000
+        with open(self.path, "w") as f:
+            f.write('{"ts": 1e999}\n{"ts": %d, "load": 5, "mem_top": {}, "cpu_top": 3}\nnot json\n[1]\n' % (now - 30))
+        d = sp.LoadLog(self.path).series("1h", now)
+        self.assertEqual(len(d["points"]), 1)
+        self.assertIsNone(d["now"]["load1"])
+        self.assertEqual(d["now"]["apps"], [])
 
     def test_downsample_buckets(self):
         rows = [(1000 + i * 60, float(i), 50.0, 1 if i < 4 else 4, 100, 5000, 1.0) for i in range(10)]
