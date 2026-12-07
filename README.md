@@ -15,6 +15,8 @@ A page with the session lists on top and the Mac's load below them:
   log of the mac-remote plugin (0.6.0 or later) exists.
 - **Suggested to close**: open sessions that are idle (not working) for N minutes or more (default 10; the gear
   icon changes it and saves it in the config file). Busy and protected sessions are never suggested.
+  A session whose turn is over but that still runs a background subagent or background command counts as working
+  ("Agente trabalhando"); `bg_ignore` (gear) lists background commands that never count, `lavish-axi poll` by default.
   **Close suggested** closes them all after a confirmation that lists them; one that started working since it was
   listed is flagged, and closing it marks it so it gets the resume message when reopened (or pick "only the idle
   ones").
