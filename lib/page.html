@@ -71,14 +71,19 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 .tabs button[aria-selected=true]{background:#2b2e34;color:var(--tx);border-color:#2b2e34}
 .af{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0 6px}
 .af input[type=search],.af select{font:inherit;font-size:16px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);min-width:0;width:100%}
-.af select{grid-column:1/-1}
+[hidden]{display:none!important}
+.grp{flex-wrap:wrap;row-gap:10px}
+.grp>ul{flex-basis:100%;gap:8px}
+.grp>ul li{background:var(--bg)}
+.chev{background:none;border:0;color:var(--mut);padding:10px;margin:-10px -6px -10px 0;cursor:pointer;line-height:0;border-radius:8px}
+.chev svg{width:20px;height:20px;transition:transform .15s}
+.chev[aria-expanded=true] svg{transform:rotate(180deg)}
+.more{font:inherit;font-size:14px;color:var(--mut);background:none;border:1px dashed var(--line);border-radius:10px;padding:9px;cursor:pointer}
 .af label{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:14px;white-space:nowrap}
 #all-st{color:var(--mut);font-size:13px;margin:4px 2px 8px}
-#all li{cursor:pointer}
 #all li.robot .t{color:var(--mut)}
 .tag{display:inline-block;font-size:11.5px;font-weight:600;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:2px;background:#2b2e34;color:var(--mut)}
 .tag.on{background:#0aac23;color:#fff}
-#all-more{height:40px}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);
   background:#2b2e34;color:var(--tx);border-radius:12px;padding:12px 14px;display:none;box-shadow:0 6px 24px #0008;
   max-width:calc(100% - 32px);z-index:2}
@@ -147,8 +152,8 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 </div>
 <div id="v-all" hidden>
 <div class="af"><input type="search" id="a-q" autocomplete="off"><label><input type="checkbox" id="a-rob"><span id="a-robl"></span></label>
-<select id="a-folder"></select></div>
-<div id="all-st"></div><ul id="all"></ul><div id="all-more"></div>
+</div>
+<div id="all-st"></div><ul id="all"></ul>
 </div>
 </div>
 <div id="toast" role="status"></div>
@@ -160,7 +165,7 @@ const S={
   opening:'Reopening…',nopen:'No terminal session open.',nclosed:'Nothing closed.',active:'active',closedAt:'closed',
   ago:'{t} ago',now:'just now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
   back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',suggest:'Suggested to close',nsuggest:'None idle for {n} min or more.',
-  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',tabMain:'Sessions',tabAll:'All',search:'Search title, folder or first prompt',allFolders:'All folders',
+  idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',nFolders:'{n} folders',older:'Older conversations',moreN:'Show more ({n})',tabMain:'Sessions',tabAll:'All',search:'Search title, folder or first prompt',allFolders:'All folders',
   rootFolder:'(top folder)',showRobots:'show robots',nAll:'{n} conversations',nHidden:'{n} robots hidden',indexing:'indexing {d}/{t}',
   openQ:'Open "{x}" in a new terminal window?',openBtn:'Open',isOpen:'open',isRunning:'running elsewhere',prompts:'{n} prompts',
   stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',closeSug:'Close suggested',closeSugQ:'Close these {n}?',working:'working',
@@ -187,7 +192,7 @@ const S={
   opening:'Religando…',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
   back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',suggest:'Sugeridas para fechar',nsuggest:'Nenhuma parada há {n} min ou mais.',
-  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',tabMain:'Sessões',tabAll:'Todas',search:'Buscar título, pasta ou 1º prompt',allFolders:'Todas as pastas',
+  idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',nFolders:'{n} pastas',older:'Conversas mais antigas',moreN:'Mostrar mais ({n})',tabMain:'Sessões',tabAll:'Todas',search:'Buscar título, pasta ou 1º prompt',allFolders:'Todas as pastas',
   rootFolder:'(pasta raiz)',showRobots:'mostrar robôs',nAll:'{n} conversas',nHidden:'{n} robôs escondidos',indexing:'indexando {d}/{t}',
   openQ:'Abrir "{x}" num terminal novo?',openBtn:'Abrir',isOpen:'aberta',isRunning:'rodando em outro lugar',prompts:'{n} prompts',
   stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',closeSug:'Fechar sugeridas',closeSugQ:'Fechar estas {n}?',working:'trabalhando',
@@ -387,48 +392,71 @@ async function pollUpdate(gen){if(!UPOLL||gen!==UGEN)return;
   else nodes.unshift(para((u.rc===0?L.updDone.replace('{v}',u.new_version||'?'):L.updFail.replace('{rc}',u.rc))+(u.dry_run?' '+L.dry:'')));
   modal(L.update,nodes,btns,true);const mb=$('mbody');mb.scrollTop=0;return}
  modal(L.update,nodes,[{t:L.close2}],true)}
-// ---------- "All" tab ----------
-const A={offset:0,total:0,busy:false,folder:'',q:'',robots:false,foldersSet:false};
+// ---------- "All" tab: one row per folder ----------
+const A={q:'',robots:false,busy:0};
 $('t-main').textContent=L.tabMain;$('t-all').textContent=L.tabAll;$('a-q').placeholder=L.search;$('a-robl').textContent=L.showRobots;
 function tab(which){const all=which==='all';$('v-main').hidden=all;$('v-all').hidden=!all;
  $('t-main').setAttribute('aria-selected',!all);$('t-all').setAttribute('aria-selected',all);
- localStorage.setItem('sp-tab',which);if(all)allLoad(true)}
+ localStorage.setItem('sp-tab',which);if(all)allLoad()}
 $('t-main').onclick=()=>tab('main');$('t-all').onclick=()=>tab('all');
-let aq=null;$('a-q').oninput=()=>{clearTimeout(aq);aq=setTimeout(()=>{A.q=$('a-q').value;allLoad(true)},250)};
-$('a-rob').onchange=()=>{A.robots=$('a-rob').checked;allLoad(true)};
-$('a-folder').onchange=()=>{A.folder=$('a-folder').value;allLoad(true)};
-async function allLoad(reset){
- if(A.busy&&!reset)return;A.busy=true;
- if(reset){A.offset=0;$('all').textContent=''}
- const qs=new URLSearchParams({q:A.q,folder:A.folder,robots:A.robots?'1':'0',offset:A.offset,limit:50});
- try{const r=await fetch('api/all?'+qs,{cache:'no-store'});const d=await r.json();
-  if(!A.foldersSet||reset){const sel=$('a-folder');const cur=A.folder;sel.textContent='';
-   const o=document.createElement('option');o.value='';o.textContent=L.allFolders;sel.append(o);
-   for(const [f,n] of d.folders){const x=document.createElement('option');x.value=f;x.textContent=(f||L.rootFolder)+' ('+n+')';sel.append(x)}
-   sel.value=cur;A.foldersSet=true}
-  A.total=d.total;
-  let st=L.nAll.replace('{n}',d.total);if(!A.robots&&d.hidden_robots)st+=' · '+L.nHidden.replace('{n}',d.hidden_robots);
+let aq=null;$('a-q').oninput=()=>{clearTimeout(aq);aq=setTimeout(()=>{A.q=$('a-q').value.trim();allLoad()},250)};
+$('a-rob').onchange=()=>{A.robots=$('a-rob').checked;allLoad()};
+const qsOf=o=>new URLSearchParams(Object.assign({q:A.q,robots:A.robots?'1':'0'},o));
+async function allLoad(){
+ const gen=++A.busy;
+ try{const d=await (await fetch('api/all?'+qsOf({group:'1'}),{cache:'no-store'})).json();
+  if(gen!==A.busy)return;
+  let st=L.nAll.replace('{n}',d.total)+' · '+L.nFolders.replace('{n}',d.groups.length);
+  if(!A.robots&&d.hidden_robots)st+=' · '+L.nHidden.replace('{n}',d.hidden_robots);
   if(d.indexing&&d.indexing.running)st+=' · '+L.indexing.replace('{d}',d.indexing.done).replace('{t}',d.indexing.total);
   $('all-st').textContent=st;
-  for(const it of d.items)$('all').append(allItem(it));
-  A.offset+=d.items.length;
-  if(d.indexing&&d.indexing.running&&reset)setTimeout(()=>{if(!$('v-all').hidden&&A.offset<=50)allLoad(true)},4000)}
- catch(e){$('all-st').textContent=L.offline}
- A.busy=false}
-function allItem(it){
- const li=document.createElement('li');if(it.robot)li.className='robot';
- const m=document.createElement(it.open&&it.rc_url?'a':'div');m.className='m';if(it.open&&it.rc_url)m.href=it.rc_url;
- const t=document.createElement('div');t.className='t';t.textContent=it.title||it.id.slice(0,8);
+  const ul=$('all');ul.textContent='';
+  const auto=A.q&&d.groups.length<=5;   // a search with few folders opens them
+  for(const g of d.groups)ul.append(group(g,auto));
+  if(d.indexing&&d.indexing.running)setTimeout(()=>{if(!$('v-all').hidden&&gen===A.busy)allLoad()},4000)}
+ catch(e){if(gen===A.busy)$('all-st').textContent=L.offline}}
+// what tapping a conversation does: open one -> its Remote Control link; running elsewhere -> nothing; else resume
+function tapTarget(it,m,li){
+ if(it.open&&it.rc_url){m.href=it.rc_url;return}
+ if(it.running)return;
+ li.style.cursor='pointer';
+ m.onclick=()=>modal(L.tabAll,[para(L.openQ.replace('{x}',it.title||it.id.slice(0,8)))],
+  [{t:L.cancel2},{t:L.openBtn,c:'reopen',f:async()=>{try{await post('api/resume',{id:it.id});lastJob={state:'running',id:it.id};toast(L.opening)}catch(e){toast(errText(e.message))}load()}}])}
+function tags(t,it){
  if(it.open){const g=document.createElement('span');g.className='tag on';g.textContent=L.isOpen;t.append(g)}
  else if(it.running){const g=document.createElement('span');g.className='tag';g.textContent=L.isRunning;t.append(g)}
- if(it.robot){const g=document.createElement('span');g.className='tag';g.textContent=it.robot;t.append(g)}
- const c=document.createElement('div');c.className='c';
- c.textContent=ago(it.last)+' · '+(it.folder||L.rootFolder)+' · '+L.prompts.replace('{n}',it.prompts);
- m.append(t,c);li.append(m);
- if(!it.open&&!it.running)li.onclick=()=>modal(L.tabAll,[para(L.openQ.replace('{x}',it.title||it.id.slice(0,8)))],
-  [{t:L.cancel2},{t:L.openBtn,c:'reopen',f:async()=>{try{await post('api/resume',{id:it.id});lastJob={state:'running',id:it.id};toast(L.opening)}catch(e){toast(errText(e.message))}load()}}]);
+ if(it.robot){const g=document.createElement('span');g.className='tag';g.textContent=it.robot;t.append(g)}}
+function group(g,expand){
+ const it=g.newest,li=document.createElement('li');li.className='grp';
+ const m=document.createElement(it.open&&it.rc_url?'a':'div');m.className='m';
+ const t=document.createElement('div');t.className='t';t.textContent=g.folder||L.rootFolder;
+ const n=document.createElement('span');n.className='tag';n.textContent=g.count;t.append(n);tags(t,it);
+ const c=document.createElement('div');c.className='c';c.textContent=ago(g.last)+' · '+(it.title||it.id.slice(0,8));
+ m.append(t,c);tapTarget(it,m,li);li.append(m);
+ if(g.count>1){
+  const b=document.createElement('button');b.type='button';b.className='chev';b.setAttribute('aria-expanded','false');
+  b.setAttribute('aria-label',L.older);
+  b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const sub=document.createElement('ul');sub.hidden=true;
+  b.onclick=()=>{const on=b.getAttribute('aria-expanded')!=='true';b.setAttribute('aria-expanded',on);sub.hidden=!on;
+   if(on&&!sub.childElementCount)older(g,sub,1)};
+  li.append(b,sub);
+  if(expand)b.onclick()}
  return li}
-new IntersectionObserver(es=>{if(es[0].isIntersecting&&!$('v-all').hidden&&A.offset<A.total)allLoad(false)}).observe($('all-more'));
+async function older(g,sub,offset){
+ const lim=20;let d;
+ try{d=await (await fetch('api/all?'+qsOf({folder:g.folder,offset,limit:lim}),{cache:'no-store'})).json()}catch(e){toast(L.offline);return}
+ const more=sub.querySelector('.more');if(more)more.remove();
+ for(const it of d.items)sub.append(allItem(it));
+ const next=offset+d.items.length;
+ if(next<d.total){const b=document.createElement('button');b.type='button';b.className='more';
+  b.textContent=L.moreN.replace('{n}',d.total-next);b.onclick=()=>{b.disabled=true;older(g,sub,next)};sub.append(b)}}
+function allItem(it){
+ const li=document.createElement('li');if(it.robot)li.className='robot';
+ const m=document.createElement(it.open&&it.rc_url?'a':'div');m.className='m';
+ const t=document.createElement('div');t.className='t';t.textContent=it.title||it.id.slice(0,8);tags(t,it);
+ const c=document.createElement('div');c.className='c';c.textContent=ago(it.last)+' · '+L.prompts.replace('{n}',it.prompts);
+ m.append(t,c);tapTarget(it,m,li);li.append(m);return li}
 if(localStorage.getItem('sp-tab')==='all')tab('all');
 async function startUpdate(force){try{await post('api/update/apply',{force,target:UTARGET})}catch(e){toast(errText(e.message));return}UPOLL=true;pollUpdate(++UGEN)}
 

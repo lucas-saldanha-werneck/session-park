@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -1071,7 +1071,27 @@ class AllIndex:
         with LOCK:
             write_json(self.path, {"v": INDEX_V, "rows": dict(self.rows)})
 
-    def query(self, q="", folder="", robots=False, offset=0, limit=50, open_ids=None, running=None):
+    def query(self, q="", folder=None, robots=False, offset=0, limit=50, open_ids=None, running=None):
+        items, folders, hidden = self._items(q, folder, robots, open_ids, running)
+        return {"total": len(items), "hidden_robots": hidden, "items": items[offset:offset + limit],
+                "folders": sorted(folders.items()), "indexing": dict(self.progress), "root": self.root}
+
+    def groups(self, q="", robots=False, open_ids=None, running=None):
+        """One row per folder, most recent first: how many conversations match and the newest one."""
+        items, _, hidden = self._items(q, None, robots, open_ids, running)
+        out = {}
+        for it in items:                  # newest first, so the first seen is the folder's newest
+            g = out.get(it["folder"])
+            if g is None:
+                out[it["folder"]] = {"folder": it["folder"], "count": 1, "last": it["last"], "newest": it,
+                                     "open": int(it["open"])}
+            else:
+                g["count"] += 1
+                g["open"] += int(it["open"])
+        return {"total": len(items), "hidden_robots": hidden, "groups": list(out.values()),
+                "indexing": dict(self.progress), "root": self.root}
+
+    def _items(self, q, folder, robots, open_ids, running):
         open_ids, running = open_ids or {}, running or set()
         items, folders, hidden = [], {}, 0
         ql = q.lower().strip()
@@ -1084,7 +1104,7 @@ class AllIndex:
             if robot and not robots:
                 hidden += 1
                 continue
-            if folder and rel != folder:
+            if folder is not None and rel != folder:   # "" is the top folder itself
                 continue
             title = r.get("title") or r.get("agent") or title_from_prompts(r, self.cfg)
             if ql and ql not in (title + " " + rel + " " + (r.get("first") or "")).lower():
@@ -1093,8 +1113,7 @@ class AllIndex:
                           "last": _ts(r.get("last")) or r.get("mtime"), "robot": robot,
                           "open": sid in open_ids, "rc_url": open_ids.get(sid, ""), "running": sid in running})
         items.sort(key=lambda x: -(x["last"] or 0))
-        return {"total": len(items), "hidden_robots": hidden, "items": items[offset:offset + limit],
-                "folders": sorted(folders.items()), "indexing": dict(self.progress), "root": self.root}
+        return items, folders, hidden
 
 
 def title_from_prompts(r, cfg):
@@ -1430,7 +1449,7 @@ def serve(cfg, mac=None):
                 st["job"] = jobs.job
                 return self.send(200, st)
             if path == "/api/all":
-                q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                q = urllib.parse.parse_qs(self.path.partition("?")[2], keep_blank_values=True)
                 g = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
                 allidx.refresh_soon()
                 opened = {s["id"]: s["rc_url"] for s in open_sessions(cfg, mac)}
@@ -1438,7 +1457,10 @@ def serve(cfg, mac=None):
                     off, lim = max(0, int(g("offset", "0"))), min(200, max(1, int(g("limit", "50"))))
                 except ValueError:
                     return self.send(400, {"error": "bad paging"})
-                return self.send(200, allidx.query(g("q")[:200], g("folder")[:500], g("robots") == "1", off, lim,
+                if g("group") == "1":
+                    return self.send(200, allidx.groups(g("q")[:200], g("robots") == "1", opened, running_ids(cfg, mac)))
+                return self.send(200, allidx.query(g("q")[:200], g("folder")[:500] if "folder" in q else None,
+                                                   g("robots") == "1", off, lim,
                                                    opened, running_ids(cfg, mac)))
             if path == "/api/update":
                 return self.send(200, dict(updater.info, available=updater.available()))
