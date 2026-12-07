@@ -538,6 +538,7 @@ class LoadLog:
         self.last = None    # last full measurement (dict)
         self.pos = 0
         self.ino = None
+        self.mtime = None
         self.lock = threading.Lock()
 
     def refresh(self):
@@ -545,8 +546,10 @@ class LoadLog:
             st = os.stat(self.path)
         except OSError:
             return False
-        if st.st_ino != self.ino or st.st_size < self.pos:   # rotated or pruned: read again from the top
+        # rotated or pruned (new inode, shorter, or rewritten with no growth): read again from the top
+        if st.st_ino != self.ino or st.st_size < self.pos or (st.st_size == self.pos and st.st_mtime_ns != self.mtime):
             self.rows, self.pos, self.ino, self.last = [], 0, st.st_ino, None
+        self.mtime = st.st_mtime_ns
         if st.st_size == self.pos:
             return True
         with open(self.path, "rb") as f:

@@ -378,7 +378,8 @@ class TestLoad(unittest.TestCase):
         lg = sp.LoadLog(self.path)
         lg.series("1h", 1_800_000_000)
         os.remove(self.path)
-        self.line(1_800_000_000, cpu_pct=20.0)
+        self.line(1_800_000_000, cpu_pct=20.0)       # same size; on Linux often the same inode too
+        os.utime(self.path, ns=(os.stat(self.path).st_atime_ns, os.stat(self.path).st_mtime_ns + 10 ** 9))
         self.assertEqual(lg.series("1h", 1_800_000_000)["points"][-1][1], 20.0)
 
 
