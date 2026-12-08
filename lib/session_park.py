@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -1809,6 +1809,7 @@ PLIST = '''<?xml version="1.0" encoding="UTF-8"?>
  <key>ProgramArguments</key><array><string>/usr/bin/python3</string><string>{exe}</string><string>serve</string></array>
  <key>RunAtLoad</key><true/>
  <key>KeepAlive</key><true/>
+ <key>ProcessType</key><string>Interactive</string>
  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
  <key>StandardOutPath</key><string>{logs}/session-park.out.log</string>
  <key>StandardErrorPath</key><string>{logs}/session-park.out.log</string>
