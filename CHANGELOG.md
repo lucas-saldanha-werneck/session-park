@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 - 2026-12-08
+
+- Buttons answer at once. On tap, before any network call, the button turns into "Closing…" / "Reopening…" /
+  "Stopping…" with a spinner and is disabled (Close, Reopen, Close suggested, Close all, Reopen closed, Stop; Rename
+  shows the spinner on its icon). If the server takes more than 1 s to answer, a short toast says the request was sent
+  and the Mac is slow. If the request fails, the button comes back and a toast shows the error.
+- The server now runs with `ProcessType` = `Interactive` in its LaunchAgent, so a loaded Mac serves the page ahead of
+  background work (the subprocesses it starts inherit it). Run `session-park install` once to rewrite the plist.
+
 ## 0.7.0 - 2026-12-07
 
 - "Reopen closed" now reopens only the sessions the most recent "Close all" closed. Close all stamps each session it

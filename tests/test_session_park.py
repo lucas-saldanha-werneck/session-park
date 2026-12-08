@@ -638,6 +638,19 @@ class TestPage(unittest.TestCase):
         pos = [self.html.index(x) for x in ('id="suggest"', 'id="open"', 'id="closed"', 'id="bulk"', '<section id="mac"')]
         self.assertEqual(pos, sorted(pos))
 
+    def test_buttons_change_before_the_network_call(self):
+        # every button that calls the server shows its busy label first, and a slow answer gets a toast
+        self.assertIn("function busyBtn", self.html)
+        self.assertIn("async function slow", self.html)
+        for call in ("act(kind==='open'?'close':'reopen',s.id,false,b)", "rename(s,rn)",
+                     "$('b-sug'),L.closing", "$('b-closeall'),L.closing", "$('b-reopenall'),L.opening",
+                     "busyBtn($('b-stop'),L.stopping)", "busyBtn($('b-closeall'),L.wait)"):
+            self.assertIn(call, self.html)
+        self.assertEqual(self.html.count("slow:'"), 2)  # en and pt
+
+    def test_launch_agent_is_interactive(self):
+        self.assertIn("<key>ProcessType</key><string>Interactive</string>", sp.PLIST)
+
     def test_text_fields_do_not_trigger_ios_zoom(self):
         # iOS Safari zooms in on focus when a field's font is under 16px, and does not zoom back
         self.assertIn("#sets input{font:inherit;font-size:16px", self.html)
