@@ -15,7 +15,7 @@ HOME = os.path.expanduser("~")
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 DEFAULTS = {
     "port": 4392,
@@ -1482,18 +1482,25 @@ class Updater:
     def check(self):
         return self._start("checking", self._check)
 
-    def _report(self):
+    def _report(self, strict=True):
         script = find_update_check(self.cfg)
         if not script:
             raise Refused("no_update_check")
         r = self.runner([sys.executable, script], timeout=180)
-        if r.returncode != 0 and not r.stdout:
-            raise Refused("update_check_failed:" + (r.stderr or "").strip()[:200])
+        if r.returncode != 0 and strict:
+            # the script prints a partial report and exits 2 when it could not read npm, the changelog or the installed
+            # version: that is a failed check, never "already on the latest version". The report's own notes say why.
+            notes = [ln.strip() for ln in (r.stdout or "").splitlines() if re.search(r"npm|changelog|cannot|failed", ln, re.I)]
+            why = "; ".join(notes[:3]) or (r.stderr or "").strip() or (r.stdout or "").strip()
+            raise Refused("update_check_failed: " + why[-300:])
         return r.stdout
 
     def _check(self, info):
         text = self._report()
         info.update(parse_report(text), report=text, groups=None)
+        if not (_vt(info["installed"]) and _vt(info["target"])):
+            raise Refused("update_check_failed: no version in the report (installed %r, target %r)"
+                          % (info["installed"], info["target"]))
         if info["newer"] and info["lines"] and self.cfg.get("classify_cmd"):
             info["step"] = "classifying"
             lang = "Brazilian Portuguese" if self.cfg.get("lang") == "pt" else "English"
@@ -1547,7 +1554,7 @@ class Updater:
                 p.kill()
         info["rc"] = p.wait()
         try:
-            info["new_version"] = parse_report(self._report())["installed"]
+            info["new_version"] = parse_report(self._report(strict=False))["installed"]
         except Refused:
             info["new_version"] = ""
         log(self.cfg, f"update: rc={info['rc']} now {info['new_version']}")

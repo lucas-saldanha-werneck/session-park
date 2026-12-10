@@ -524,6 +524,16 @@ class TestUpdater(unittest.TestCase):
         self.assertFalse(self.wait(u)["newer"])
         self.assertEqual(len(self.calls), 1)
 
+    def test_failed_check_is_an_error_not_up_to_date(self):
+        # the script exits 2 with "target: unknown" when npm or the changelog could not be read
+        rep = self.REPORT.replace("2.1.302 (latest)", "unknown (latest)")
+        for code in (2, 0):
+            u = sp.Updater(self.cfg(), runner=lambda cmd, timeout=30, _c=code, **kw: cp(rep, _c, "ERROR: need the target"))
+            u.check()
+            info = self.wait(u)
+            self.assertEqual(info["state"], "error")
+            self.assertIn("update_check_failed", info["msg"])
+
     def test_update_runs_the_command_with_dry_and_force_args(self):
         seen = []
 
