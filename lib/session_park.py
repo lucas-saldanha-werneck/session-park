@@ -1482,15 +1482,17 @@ class Updater:
     def check(self):
         return self._start("checking", self._check)
 
-    def _report(self):
+    def _report(self, strict=True):
         script = find_update_check(self.cfg)
         if not script:
             raise Refused("no_update_check")
         r = self.runner([sys.executable, script], timeout=180)
-        if r.returncode != 0:
+        if r.returncode != 0 and strict:
             # the script prints a partial report and exits 2 when it could not read npm, the changelog or the installed
-            # version: that is a failed check, never "already on the latest version"
-            raise Refused("update_check_failed:" + ((r.stderr or "").strip() or (r.stdout or "").strip())[-200:])
+            # version: that is a failed check, never "already on the latest version". The report's own notes say why.
+            notes = [ln.strip() for ln in (r.stdout or "").splitlines() if re.search(r"npm|changelog|cannot|failed", ln, re.I)]
+            why = "; ".join(notes[:3]) or (r.stderr or "").strip() or (r.stdout or "").strip()
+            raise Refused("update_check_failed: " + why[-300:])
         return r.stdout
 
     def _check(self, info):
@@ -1552,7 +1554,7 @@ class Updater:
                 p.kill()
         info["rc"] = p.wait()
         try:
-            info["new_version"] = parse_report(self._report())["installed"]
+            info["new_version"] = parse_report(self._report(strict=False))["installed"]
         except Refused:
             info["new_version"] = ""
         log(self.cfg, f"update: rc={info['rc']} now {info['new_version']}")
