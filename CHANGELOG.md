@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 - 2026-12-10
+
+- Fix: "Check and update Claude Code" no longer says "Already on the latest version" when the check itself failed. When
+  npm or the changelog could not be read (slow or loaded Mac, no network), the update-check script prints a partial
+  report with `target: unknown` and exits 2; the page took that as "no newer version". A failed check now shows the error.
+
 ## 0.8.0 - 2026-12-08
 
 - Buttons answer at once. On tap, before any network call, the button turns into "Closing…" / "Reopening…" /
