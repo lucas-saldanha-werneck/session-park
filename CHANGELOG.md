@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0 - 2026-12-12
+
+- A lightbulb button on every row (open, closed and the All tab) opens a box to write or dictate an idea for that
+  session's folder. The server leaves it as one file in the idea-shelf plugin's inbox (`idea_inbox`, default
+  `$IDEA_SHELF_INBOX` or `~/.local/share/idea-shelf/inbox`), never over another file; an open session of the folder
+  puts it on its idea shelf tagged `[ext]`. `POST /api/idea` takes `{folder, text}`: an existing absolute folder and
+  1 to 1000 characters.
+
 ## 0.10.0 - 2026-12-12
 
 - Sessions that end without session-park (killed from a shell, crashed, or all of them after a Mac restart) now show

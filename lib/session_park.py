@@ -16,7 +16,7 @@ LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 SEEN_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -60,6 +60,9 @@ DEFAULTS = {
     "robot_prompts": [],
     # Prompts typed by automation into a person's session (e.g. an auto-resume hook): never used as the title.
     "auto_prompts": [],
+    # Lightbulb button: where an idea for a session's folder is left for the idea-shelf plugin ("" = $IDEA_SHELF_INBOX,
+    # or ~/.local/share/idea-shelf/inbox, the plugin's default).
+    "idea_inbox": "",
 }
 
 # Settings the page may change (written back to the config file): key -> (min, max)
@@ -711,6 +714,40 @@ def window_exists(mac, wid):
 
 
 # ---------- close ----------
+
+def idea_inbox(cfg):
+    return os.path.expanduser(cfg.get("idea_inbox") or os.environ.get("IDEA_SHELF_INBOX")
+                              or os.path.join(HOME, ".local", "share", "idea-shelf", "inbox"))
+
+
+def write_idea(cfg, folder, text, source="session-park"):
+    """Leave one idea for the idea-shelf plugin: one JSON file in its inbox, written under a temporary name and then
+    linked to its final name, so a session never reads it half written and no file is ever written over. A session
+    open in that folder puts it on its shelf, tagged [ext]. Returns the file's path."""
+    if not isinstance(folder, str) or not os.path.isabs(folder) or not os.path.isdir(folder):
+        raise Refused("bad_folder")
+    if not isinstance(text, str):
+        raise Refused("bad_text")
+    text = " ".join(text.split())
+    if not 1 <= len(text) <= 1000:
+        raise Refused("bad_text")
+    inbox = idea_inbox(cfg)
+    os.makedirs(inbox, mode=0o700, exist_ok=True)
+    name = f"{int(time.time() * 1000)}-{secrets.token_hex(4)}"
+    tmp, final = os.path.join(inbox, f".{name}.tmp"), os.path.join(inbox, f"{name}.json")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"folder": folder, "text": text, "source": source}, f, ensure_ascii=False)
+        os.link(tmp, final)   # fails if the name exists: nothing is written over
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    log(cfg, f"idea for {folder} ({len(text)} chars)")
+    return final
+
 
 class Refused(Exception):
     pass
@@ -1795,7 +1832,7 @@ def serve(cfg, mac=None):
             if why:
                 return self.send(403, {"error": why})
             try:
-                n = max(0, min(int(self.headers.get("Content-Length") or 0), 4096))
+                n = max(0, min(int(self.headers.get("Content-Length") or 0), 16384))
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
@@ -1814,6 +1851,15 @@ def serve(cfg, mac=None):
                 return self.send(200, {"ok": True, "settings": {k: cfg.get(k) for k in SETTINGS}})
             if path == "/api/cancel":
                 return self.send(200, {"ok": jobs.cancel()})
+            if path == "/api/idea":
+                try:
+                    write_idea(cfg, body.get("folder"), body.get("text"))
+                except Refused as e:
+                    return self.send(400, {"error": str(e)})
+                except OSError as e:
+                    log(cfg, f"idea not written: {e}")
+                    return self.send(500, {"error": "idea_write"})
+                return self.send(200, {"ok": True})
             if path in ("/api/update/check", "/api/update/apply"):
                 if not updater.available():
                     return self.send(404, {"error": "no_update_cmd"})

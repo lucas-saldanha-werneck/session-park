@@ -930,6 +930,93 @@ class TestLoad(unittest.TestCase):
         os.utime(self.path, ns=(os.stat(self.path).st_atime_ns, os.stat(self.path).st_mtime_ns + 10 ** 9))
         self.assertEqual(lg.series("1h", 1_800_000_000)["points"][-1][1], 20.0)
 
+class TestIdea(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg["idea_inbox"] = os.path.join(self.tmp, "inbox")
+
+    def files(self):
+        return sorted(os.listdir(self.cfg["idea_inbox"]))
+
+    def test_writes_one_file_per_idea_never_over_another(self):
+        p1 = sp.write_idea(self.cfg, self.tmp, "  call the\nsupplier  ")
+        p2 = sp.write_idea(self.cfg, self.tmp, "call the supplier")
+        self.assertNotEqual(p1, p2)
+        self.assertEqual(len(self.files()), 2)
+        self.assertTrue(all(f.endswith(".json") for f in self.files()))   # no temporary file left
+        with open(p1, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"folder": self.tmp, "text": "call the supplier", "source": "session-park"})
+        self.assertEqual(oct(os.stat(p1).st_mode & 0o777), "0o600")
+
+    def test_refuses_bad_folder_and_text(self):
+        for folder in ("relative/path", os.path.join(self.tmp, "missing"), None, 3):
+            with self.assertRaises(sp.Refused) as e:
+                sp.write_idea(self.cfg, folder, "x")
+            self.assertEqual(str(e.exception), "bad_folder")
+        for text in ("", "   \n ", "x" * 1001, None):
+            with self.assertRaises(sp.Refused) as e:
+                sp.write_idea(self.cfg, self.tmp, text)
+            self.assertEqual(str(e.exception), "bad_text")
+        self.assertFalse(os.path.exists(self.cfg["idea_inbox"]) and self.files())
+        sp.write_idea(self.cfg, self.tmp, "é" * 1000)   # 1000 characters is fine
+
+    def test_default_inbox_is_the_plugins(self):
+        cfg = dict(self.cfg, idea_inbox="")
+        old = os.environ.pop("IDEA_SHELF_INBOX", None)
+        try:
+            self.assertEqual(sp.idea_inbox(cfg), os.path.join(sp.HOME, ".local", "share", "idea-shelf", "inbox"))
+            os.environ["IDEA_SHELF_INBOX"] = "/x/inbox"
+            self.assertEqual(sp.idea_inbox(cfg), "/x/inbox")
+        finally:
+            os.environ.pop("IDEA_SHELF_INBOX", None)
+            if old is not None:
+                os.environ["IDEA_SHELF_INBOX"] = old
+
+    def test_http(self):
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        self.cfg["port"] = port
+        threading.Thread(target=sp.serve, args=(self.cfg, self.mac), daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(base + "/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        tok = sp.token(self.cfg)
+
+        def post(body, token=tok):
+            req = urllib.request.Request(base + "/api/idea", data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "X-CSRF-Token": token})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        self.assertEqual(post({"folder": self.tmp, "text": "x"}, token="wrong")[0], 403)
+        self.assertFalse(os.path.exists(self.cfg["idea_inbox"]))
+        self.assertEqual(post({"folder": "nope", "text": "x"}), (400, {"error": "bad_folder"}))
+        self.assertEqual(post({"folder": self.tmp, "text": ""}), (400, {"error": "bad_text"}))
+        self.assertEqual(post({"folder": self.tmp, "text": "ideia " * 150}), (200, {"ok": True}))
+        self.assertEqual(len(self.files()), 1)
+
+
+class TestIdeaPage(unittest.TestCase):
+    def test_lightbulb_on_every_row_and_a_16px_textarea(self):
+        with open(os.path.join(os.path.dirname(sp.__file__), "page.html"), encoding="utf-8") as f:
+            html = f.read()
+        for call in ("li.append(ideaBtn(s.cwd,", "li.append(ideaBtn(it.cwd,g.folder", "li.append(ideaBtn(it.cwd,it.title"):
+            self.assertIn(call, html)
+        self.assertIn("#mbody textarea{font:inherit;font-size:16px", html)   # no iOS zoom; dictation works in a textarea
+        self.assertIn("post('api/idea',{folder:cwd,text:v})", html)
+        for k in ("ideaQ:'", "ideaSaved:'", "bad_folder:'", "bad_text:'"):
+            self.assertEqual(html.count(k), 2)  # en and pt
+
 
 if __name__ == "__main__":
     unittest.main()
