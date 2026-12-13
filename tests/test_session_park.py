@@ -1010,6 +1010,114 @@ class TestIdea(Base):
         self.assertEqual(len(self.files()), 1)
 
 
+FAKE_IDEAS = """
+import json, os
+CALLS = []
+def store_file(folder):
+    return os.path.join(folder, "idea-shelf_x.json") if os.path.isdir(folder) else None
+def listing(folder, store_path=None, inbox=None):
+    CALLS.append(("list", folder, store_path, inbox))
+    return {"folder": folder, "ideas": [{"n": 1, "id": 7, "text": "add dark mode", "ext": False, "waiting_in_inbox": False}],
+            "sends_waiting": []}
+def send(folder, n, note="", expect_id=None, source="", store_path=None, inbox=None):
+    CALLS.append(("send", folder, n, note, expect_id, source, inbox))
+    if n != 1:
+        raise ValueError("no idea number %d" % n)
+    if expect_id not in (None, 7):
+        raise ValueError("the list changed since you looked: list the ideas again")
+    return {"file": "x"}
+"""
+
+
+class TestIdeaListSend(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg["idea_inbox"] = os.path.join(self.tmp, "inbox")
+        self.cfg["idea_shelf_ideas"] = os.path.join(self.tmp, "idea-shelf-ideas")
+        with open(self.cfg["idea_shelf_ideas"], "w") as f:
+            f.write(FAKE_IDEAS)
+        sp._IDEAS_MOD.clear()
+
+    def cli(self):
+        return sp.ideas_cli(self.cfg)
+
+    def test_lists_with_the_open_session(self):
+        out = sp.folder_ideas(self.cfg, self.mac, self.tmp)
+        self.assertEqual(out["ideas"][0]["text"], "add dark mode")
+        self.assertEqual(out["open"]["name"], "Proj")   # the fake Mac has a session open in this folder
+        self.assertIsNone(sp.folder_ideas(self.cfg, self.mac, os.path.join(self.tmp, "other"))["open"])
+        self.assertEqual(self.cli().CALLS[0][3], self.cfg["idea_inbox"])
+        self.assertTrue(self.cli().CALLS[0][2].startswith(os.path.join(self.cfg["claude_dir"], "plugins", "store")))
+
+    def test_send_and_refusals(self):
+        sp.send_idea(self.cfg, self.mac, self.tmp, 1, 7, "  start  with\ntests ")
+        self.assertEqual(self.cli().CALLS[-1][:6], ("send", self.tmp, 1, "  start  with\ntests ", 7, "session-park"))
+        cases = [((self.tmp, 2, None, ""), "bad_idea"), ((self.tmp, 1, 8, ""), "list_changed"),
+                 ((self.tmp, 0, None, ""), "bad_idea"), ((self.tmp, True, None, ""), "bad_idea"),
+                 ((self.tmp, 1, "7", ""), "bad_idea"), ((self.tmp, 1, None, "x" * 2001), "bad_note"),
+                 (("rel/path", 1, None, ""), "bad_folder"), ((os.path.join(self.tmp, "no"), 1, None, ""), "bad_folder")]
+        for args, why in cases:
+            with self.assertRaises(sp.Refused) as e:
+                sp.send_idea(self.cfg, self.mac, *args)
+            self.assertEqual(str(e.exception), why, args)
+
+    def test_no_plugin(self):
+        self.cfg["idea_shelf_ideas"] = os.path.join(self.tmp, "missing")
+        old = self.cfg["claude_dir"]
+        self.cfg["claude_dir"] = os.path.join(self.tmp, "empty-claude")
+        try:
+            with self.assertRaises(sp.Refused) as e:
+                sp.folder_ideas(self.cfg, self.mac, self.tmp)
+            self.assertEqual(str(e.exception), "no_idea_shelf")
+        finally:
+            self.cfg["claude_dir"] = old
+
+    def test_newest_plugin_version_found_in_the_cache(self):
+        self.cfg["idea_shelf_ideas"] = ""
+        for v in ("0.6.0", "0.10.1", "0.9.9"):
+            d = os.path.join(self.cfg["claude_dir"], "plugins", "cache", "m", "idea-shelf", v, "bin")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "idea-shelf-ideas"), "w") as f:
+                f.write(FAKE_IDEAS + "\nVERSION = %r\n" % v)
+        self.assertEqual(self.cli().VERSION, "0.10.1")
+
+    def test_http(self):
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        self.cfg["port"] = port
+        threading.Thread(target=sp.serve, args=(self.cfg, self.mac), daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(base + "/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        tok = sp.token(self.cfg)
+
+        def post(path, body, token=tok):
+            req = urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "X-CSRF-Token": token})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        self.assertEqual(post("/api/ideas", {"folder": self.tmp}, token="wrong")[0], 403)
+        st, out = post("/api/ideas", {"folder": self.tmp})
+        self.assertEqual((st, out["ideas"][0]["n"], out["open"]["name"]), (200, 1, "Proj"))
+        self.assertEqual(post("/api/ideas", {"folder": "rel"}), (400, {"error": "bad_folder"}))
+        self.assertEqual(post("/api/idea_send", {"folder": self.tmp, "n": 1, "id": 7, "note": "hi"}),
+                         (200, {"ok": True, "reopening": False}))
+        self.assertEqual(post("/api/idea_send", {"folder": self.tmp, "n": 1, "id": 9}), (400, {"error": "list_changed"}))
+        self.assertEqual(post("/api/idea_send", {"folder": self.tmp, "n": 1, "reopen": "bad"}), (400, {"error": "bad id"}))
+        self.assertEqual(post("/api/idea_send", {"folder": self.tmp, "n": 1, "id": 7}, token="wrong")[0], 403)
+
+
 class TestIdeaPage(unittest.TestCase):
     def test_lightbulb_on_every_row_and_a_16px_textarea(self):
         with open(os.path.join(os.path.dirname(sp.__file__), "page.html"), encoding="utf-8") as f:
@@ -1018,8 +1126,12 @@ class TestIdeaPage(unittest.TestCase):
             self.assertIn(call, html)
         self.assertIn("#mbody textarea{font:inherit;font-size:16px", html)   # no iOS zoom; dictation works in a textarea
         self.assertIn("post('api/idea',{folder:cwd,text:v})", html)
-        for k in ("ideaQ:'", "ideaSaved:'", "bad_folder:'", "bad_text:'"):
-            self.assertEqual(html.count(k), 2)  # en and pt
+        for k in ("ideaQ:'", "ideaSaved:'", "bad_folder:'", "bad_text:'", "ideasQ:'", "notePh:'", "sendIdea:'",
+                  "sentOpen:'", "sentLater:'", "sentReopen:'", "willReopen:'", "list_changed:'", "no_idea_shelf:'"):
+            self.assertEqual(html.count(k), 2, k)  # en and pt
+        self.assertIn("post('api/ideas',{folder:cwd})", html)
+        self.assertIn("post('api/idea_send',{folder:cwd,n:pick.n,id:pick.id,note:note.value.trim(),reopen})", html)
+        self.assertIn("ideaBtn(s.cwd,s.name||short(s.cwd),kind==='closed'?s.id:'')", html)
 
 
 if __name__ == "__main__":

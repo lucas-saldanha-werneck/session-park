@@ -42,6 +42,11 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 .ren svg{width:18px;height:18px}
 #mbody textarea{font:inherit;font-size:16px;width:100%;min-height:130px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx);margin-top:8px;box-sizing:border-box;resize:vertical}
 #mbody .cnt{color:var(--mut);font-size:13px;text-align:right;margin-top:4px}
+#mbody .ilist{margin:8px 0}
+#mbody .irow{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
+#mbody .irow input{margin-top:3px;flex:none;width:18px;height:18px}
+#mbody textarea.note{min-height:70px}
+#mbody .imut{color:var(--mut);font-size:13px}
 .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .c{color:var(--mut);font-size:14px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--mut);vertical-align:1px}
@@ -207,9 +212,15 @@ const S={
   updating:'Updating…',forceQ:'Claude sessions are open, so the update stopped without changing anything. Update anyway? Open sessions keep the old version until they close.',
   force:'Update anyway',updDone:'Done. Version now: {v}.',updFail:'The update ended with code {rc}.',dry:'(test run: nothing was changed)',close2:'Close',
   rename:'Rename',renameQ:'New name for this session:',renamed:'Renamed.',renameSent:'Sent; the new name has not shown up yet.',
+  ideas:'Ideas',ideasQ:'Ideas on the shelf of {x}. Pick one to send to the session, which will implement it.',noIdeas:'No ideas on this folder\'s shelf.',
+  inInbox:'not taken in yet',sendWaiting:'Waiting to be sent: {x}',notePh:'Note for the session (optional)',newIdea:'New idea',sendIdea:'Send to session',
+  pickIdea:'Pick an idea first.',openIn:'Open session here: {x}. It sends the idea within 10 s (after its current turn).',
+  noOpen:'No session is open in this folder: the idea goes when one opens.',willReopen:'This session is closed: it will be reopened and send the idea as it starts.',
+  sentOpen:'Sent. The open session hands it to Claude within 10 s.',sentLater:'Queued. It goes when a session opens in this folder.',sentReopen:'Queued. Reopening the session; it sends the idea as it starts.',
   idea:'Idea',ideaQ:'An idea for {x}. It goes onto the idea shelf of that folder, tagged [ext].',ideaSend:'Save idea',
   ideaSaved:'Idea saved. An open session of this folder takes it in within 10 s; if none is open, the next one that opens.',
-  err:{bad_folder:'That folder does not exist.',bad_text:'Write from 1 to 1000 characters.',idea_write:'Could not save the idea on the Mac.',busy:'It is working now. Try when it stops.',protected:'This session is protected.',not_found:'Session not found.',
+  err:{no_idea_shelf:'The idea-shelf plugin (0.6.0 or later) is not installed.',list_changed:'The list changed. Look again and pick the idea.',bad_idea:'That idea is no longer on the shelf.',bad_note:'Write a note of up to 2000 characters.',idea_read:'Could not read the ideas on the Mac.',
+   bad_folder:'That folder does not exist.',bad_text:'Write from 1 to 1000 characters.',idea_write:'Could not save the idea on the Mac.',busy:'It is working now. Try when it stops.',protected:'This session is protected.',not_found:'Session not found.',
    several_panes:'This tmux session has more than one pane; close it by hand.',already_open:'It is already open.',
    no_folder:'The folder no longer exists.',did_not_start:'The session did not start in 90 s; its window was closed. Try again.',
    job_running:'Another action is running. Wait a moment.',
@@ -237,9 +248,15 @@ const S={
   updating:'Atualizando…',forceQ:'Há sessões do Claude abertas, então o update parou sem mudar nada. Atualizar mesmo assim? As sessões abertas seguem na versão velha até fechar.',
   force:'Atualizar mesmo assim',updDone:'Pronto. Versão agora: {v}.',updFail:'O update terminou com código {rc}.',dry:'(teste: nada foi mudado)',close2:'Fechar',
   rename:'Renomear',renameQ:'Novo nome para esta sessão:',renamed:'Renomeada.',renameSent:'Enviado; o nome novo ainda não apareceu.',
+  ideas:'Ideias',ideasQ:'Ideias na prateleira de {x}. Escolha uma para mandar à sessão, que vai implementar.',noIdeas:'Nenhuma ideia na prateleira desta pasta.',
+  inInbox:'ainda não entrou',sendWaiting:'Esperando para enviar: {x}',notePh:'Texto para a sessão (opcional)',newIdea:'Nova ideia',sendIdea:'Enviar à sessão',
+  pickIdea:'Escolha uma ideia primeiro.',openIn:'Sessão aberta aqui: {x}. Ela manda a ideia em até 10 s (depois do turno atual).',
+  noOpen:'Nenhuma sessão aberta nesta pasta: a ideia vai quando uma abrir.',willReopen:'Esta sessão está fechada: ela vai ser religada e manda a ideia ao subir.',
+  sentOpen:'Enviada. A sessão aberta passa ao Claude em até 10 s.',sentLater:'Na fila. Vai quando uma sessão abrir nesta pasta.',sentReopen:'Na fila. Religando a sessão; ela manda a ideia ao subir.',
   idea:'Ideia',ideaQ:'Uma ideia para {x}. Vai para a prateleira de ideias dessa pasta, com [ext].',ideaSend:'Guardar ideia',
   ideaSaved:'Ideia guardada. Uma sessão aberta nesta pasta pega em até 10 s; se não houver, a próxima que abrir.',
-  err:{bad_folder:'Essa pasta não existe.',bad_text:'Escreva de 1 a 1000 caracteres.',idea_write:'Não deu para guardar a ideia no Mac.',busy:'Está trabalhando agora. Tente quando parar.',protected:'Esta sessão é protegida.',not_found:'Sessão não encontrada.',
+  err:{no_idea_shelf:'O plugin idea-shelf (0.6.0 ou mais novo) não está instalado.',list_changed:'A lista mudou. Olhe de novo e escolha a ideia.',bad_idea:'Essa ideia não está mais na prateleira.',bad_note:'Escreva um texto de até 2000 caracteres.',idea_read:'Não deu para ler as ideias no Mac.',
+   bad_folder:'Essa pasta não existe.',bad_text:'Escreva de 1 a 1000 caracteres.',idea_write:'Não deu para guardar a ideia no Mac.',busy:'Está trabalhando agora. Tente quando parar.',protected:'Esta sessão é protegida.',not_found:'Sessão não encontrada.',
    several_panes:'Essa sessão tmux tem mais de um painel; feche à mão.',already_open:'Ela já está aberta.',
    no_folder:'A pasta não existe mais.',did_not_start:'A sessão não subiu em 90 s; a janela foi fechada. Tente de novo.',
    job_running:'Outra ação em andamento. Espere um pouco.',
@@ -275,10 +292,35 @@ function busyBtn(b,label){const o=b.textContent;b.disabled=true;b.classList.add(
   else if(b.textContent===label)b.textContent=o;b.disabled=false}}
 // lightbulb: leave an idea for that folder's idea shelf (the idea-shelf plugin takes it in)
 const BULB='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>';
-function ideaBtn(cwd,label){const b=document.createElement('button');b.type='button';b.className='ren idea';
- b.title=L.idea;b.setAttribute('aria-label',L.idea);b.innerHTML=BULB;
- b.onclick=e=>{e.preventDefault();e.stopPropagation();ideaModal(cwd,label)};return b}
-function ideaModal(cwd,label){
+function ideaBtn(cwd,label,closedId){const b=document.createElement('button');b.type='button';b.className='ren idea';
+ b.title=L.ideas;b.setAttribute('aria-label',L.ideas);b.innerHTML=BULB;
+ b.onclick=e=>{e.preventDefault();e.stopPropagation();ideaModal(cwd,label,closedId)};return b}
+// the folder's ideas: pick one, add an optional note, and send it to the session (idea-shelf 0.6.0+)
+async function ideaModal(cwd,label,closedId){
+ let info;try{info=await post('api/ideas',{folder:cwd})}
+ catch(e){if(e.message==='no_idea_shelf')return newIdeaModal(cwd,label);toast(errText(e.message));return}
+ let pick=null;const list=document.createElement('div');list.className='ilist';
+ if(!info.ideas.length)list.append(para(L.noIdeas));
+ for(const i of info.ideas){const row=document.createElement('label');row.className='irow';
+  const r=document.createElement('input');r.type='radio';r.name='idea';r.onchange=()=>{pick=i};
+  const tx=document.createElement('span');tx.textContent=i.n+'. '+i.text+(i.waiting_in_inbox?' ('+L.inInbox+')':'');
+  row.append(r,tx);list.append(row)}
+ const nodes=[para(L.ideasQ.replace('{x}',label||short(cwd))),list];
+ for(const w of info.sends_waiting||[]){const p=para(L.sendWaiting.replace('{x}',w.idea));p.className='imut';nodes.push(p)}
+ const note=document.createElement('textarea');note.className='note';note.maxLength=2000;note.rows=3;note.placeholder=L.notePh;note.setAttribute('aria-label',L.notePh);
+ const reopen=!info.open&&closedId?closedId:'';
+ const st=para(info.open?L.openIn.replace('{x}',info.open.name):(reopen?L.willReopen:L.noOpen));st.className='imut';
+ nodes.push(note,st);
+ let sending=false;
+ const btns=[{t:L.cancel2},{t:L.newIdea,f:()=>newIdeaModal(cwd,label)}];
+ if(info.ideas.length)btns.push({t:L.sendIdea,c:'reopen',keep:true,f:async()=>{
+  if(!pick){toast(L.pickIdea);return}if(sending)return;sending=true;
+  try{const r=await post('api/idea_send',{folder:cwd,n:pick.n,id:pick.id,note:note.value.trim(),reopen});closeModal();
+   toast(r.reopening?L.sentReopen:info.open?L.sentOpen:L.sentLater);if(r.reopening){lastJob={state:'running',id:reopen};load()}}
+  catch(e){toast(errText(e.message));if(e.message==='list_changed'||e.message==='bad_idea'){closeModal();ideaModal(cwd,label,closedId)}}
+  sending=false}});
+ modal(L.ideas,nodes,btns)}
+function newIdeaModal(cwd,label){
  const ta=document.createElement('textarea');ta.maxLength=1000;ta.rows=5;ta.setAttribute('aria-label',L.idea);
  const n=document.createElement('div');n.className='cnt';n.textContent='0/1000';ta.oninput=()=>{n.textContent=ta.value.length+'/1000'};
  let sending=false;
@@ -304,7 +346,7 @@ function item(s,kind,job){
  c.textContent=(kind==='suggest'?L.idle.replace('{t}',dur(s.idle_s)):kind==='open'?ago(s.last):L.closedAt+' '+ago(s.closed_at))+' · '+short(s.cwd);
  if(kind==='suggest'){kind='open';s=Object.assign({status:'idle'},s)}
  m.append(t,c);if(m._bg)m.append(m._bg);li.append(m);
- if(s.cwd)li.append(ideaBtn(s.cwd,s.name||short(s.cwd)));
+ if(s.cwd)li.append(ideaBtn(s.cwd,s.name||short(s.cwd),kind==='closed'?s.id:''));
  const running=job&&job.state==='running';
  const mine=running&&job.id===s.id;
  if(!s.protected){
