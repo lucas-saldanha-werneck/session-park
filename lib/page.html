@@ -43,8 +43,11 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 #mbody textarea{font:inherit;font-size:16px;width:100%;min-height:130px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx);margin-top:8px;box-sizing:border-box;resize:vertical}
 #mbody .cnt{color:var(--mut);font-size:13px;text-align:right;margin-top:4px}
 #mbody .ilist{margin:8px 0}
-#mbody .irow{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
-#mbody .irow input{margin-top:3px;flex:none;width:18px;height:18px}
+#mbody .irow{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
+#mbody .itx{flex:1;min-width:0}
+#mbody .isend{flex:none}
+#mbody .ibox{flex-basis:100%}
+#mbody .ibox .btn{margin-top:6px}
 #mbody textarea.note{min-height:70px}
 #mbody .imut{color:var(--mut);font-size:13px}
 .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -212,9 +215,9 @@ const S={
   updating:'Updating…',forceQ:'Claude sessions are open, so the update stopped without changing anything. Update anyway? Open sessions keep the old version until they close.',
   force:'Update anyway',updDone:'Done. Version now: {v}.',updFail:'The update ended with code {rc}.',dry:'(test run: nothing was changed)',close2:'Close',
   rename:'Rename',renameQ:'New name for this session:',renamed:'Renamed.',renameSent:'Sent; the new name has not shown up yet.',
-  ideas:'Ideas',ideasQ:'Ideas on the shelf of {x}. Pick one to send to the session, which will implement it.',noIdeas:'No ideas on this folder\'s shelf.',
+  ideas:'Ideas',ideasQ:'Ideas on the shelf of {x}. Send one to the session, which will implement it.',send1:'Send',noIdeas:'No ideas on this folder\'s shelf.',
   inInbox:'not taken in yet',sendWaiting:'Waiting to be sent: {x}',notePh:'Note for the session (optional)',newIdea:'New idea',sendIdea:'Send to session',
-  pickIdea:'Pick an idea first.',openIn:'Open session here: {x}. It sends the idea within 10 s (after its current turn).',
+  openIn:'Open session here: {x}. It sends the idea within 10 s (after its current turn).',
   noOpen:'No session is open in this folder: the idea goes when one opens.',willReopen:'This session is closed: it will be reopened and send the idea as it starts.',
   sentOpen:'Sent. The open session hands it to Claude within 10 s.',sentLater:'Queued. It goes when a session opens in this folder.',sentReopen:'Queued. Reopening the session; it sends the idea as it starts.',
   idea:'Idea',ideaQ:'An idea for {x}. It goes onto the idea shelf of that folder, tagged [ext].',ideaSend:'Save idea',
@@ -248,9 +251,9 @@ const S={
   updating:'Atualizando…',forceQ:'Há sessões do Claude abertas, então o update parou sem mudar nada. Atualizar mesmo assim? As sessões abertas seguem na versão velha até fechar.',
   force:'Atualizar mesmo assim',updDone:'Pronto. Versão agora: {v}.',updFail:'O update terminou com código {rc}.',dry:'(teste: nada foi mudado)',close2:'Fechar',
   rename:'Renomear',renameQ:'Novo nome para esta sessão:',renamed:'Renomeada.',renameSent:'Enviado; o nome novo ainda não apareceu.',
-  ideas:'Ideias',ideasQ:'Ideias na prateleira de {x}. Escolha uma para mandar à sessão, que vai implementar.',noIdeas:'Nenhuma ideia na prateleira desta pasta.',
+  ideas:'Ideias',ideasQ:'Ideias na prateleira de {x}. Mande uma para a sessão, que vai implementar.',send1:'Enviar',noIdeas:'Nenhuma ideia na prateleira desta pasta.',
   inInbox:'ainda não entrou',sendWaiting:'Esperando para enviar: {x}',notePh:'Texto para a sessão (opcional)',newIdea:'Nova ideia',sendIdea:'Enviar à sessão',
-  pickIdea:'Escolha uma ideia primeiro.',openIn:'Sessão aberta aqui: {x}. Ela manda a ideia em até 10 s (depois do turno atual).',
+  openIn:'Sessão aberta aqui: {x}. Ela manda a ideia em até 10 s (depois do turno atual).',
   noOpen:'Nenhuma sessão aberta nesta pasta: a ideia vai quando uma abrir.',willReopen:'Esta sessão está fechada: ela vai ser religada e manda a ideia ao subir.',
   sentOpen:'Enviada. A sessão aberta passa ao Claude em até 10 s.',sentLater:'Na fila. Vai quando uma sessão abrir nesta pasta.',sentReopen:'Na fila. Religando a sessão; ela manda a ideia ao subir.',
   idea:'Ideia',ideaQ:'Uma ideia para {x}. Vai para a prateleira de ideias dessa pasta, com [ext].',ideaSend:'Guardar ideia',
@@ -295,31 +298,41 @@ const BULB='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-wi
 function ideaBtn(cwd,label,closedId){const b=document.createElement('button');b.type='button';b.className='ren idea';
  b.title=L.ideas;b.setAttribute('aria-label',L.ideas);b.innerHTML=BULB;
  b.onclick=e=>{e.preventDefault();e.stopPropagation();ideaModal(cwd,label,closedId)};return b}
-// the folder's ideas: pick one, add an optional note, and send it to the session (idea-shelf 0.6.0+)
+// the folder's ideas (idea-shelf 0.6.0+): each with Send (+ optional note) to the session, and below them the field for a new idea
 async function ideaModal(cwd,label,closedId){
  let info;try{info=await post('api/ideas',{folder:cwd})}
  catch(e){if(e.message==='no_idea_shelf')return newIdeaModal(cwd,label);toast(errText(e.message));return}
- let pick=null;const list=document.createElement('div');list.className='ilist';
- if(!info.ideas.length)list.append(para(L.noIdeas));
- for(const i of info.ideas){const row=document.createElement('label');row.className='irow';
-  const r=document.createElement('input');r.type='radio';r.name='idea';r.onchange=()=>{pick=i};
-  const tx=document.createElement('span');tx.textContent=i.n+'. '+i.text+(i.waiting_in_inbox?' ('+L.inInbox+')':'');
-  row.append(r,tx);list.append(row)}
- const nodes=[para(L.ideasQ.replace('{x}',label||short(cwd))),list];
- for(const w of info.sends_waiting||[]){const p=para(L.sendWaiting.replace('{x}',w.idea));p.className='imut';nodes.push(p)}
- const note=document.createElement('textarea');note.className='note';note.maxLength=2000;note.rows=3;note.placeholder=L.notePh;note.setAttribute('aria-label',L.notePh);
  const reopen=!info.open&&closedId?closedId:'';
- const st=para(info.open?L.openIn.replace('{x}',info.open.name):(reopen?L.willReopen:L.noOpen));st.className='imut';
- nodes.push(note,st);
+ const nodes=[para(L.ideasQ.replace('{x}',label||short(cwd)))];
+ const list=document.createElement('div');list.className='ilist';
+ if(!info.ideas.length)list.append(para(L.noIdeas));
  let sending=false;
- const btns=[{t:L.cancel2},{t:L.newIdea,f:()=>newIdeaModal(cwd,label)}];
- if(info.ideas.length)btns.push({t:L.sendIdea,c:'reopen',keep:true,f:async()=>{
-  if(!pick){toast(L.pickIdea);return}if(sending)return;sending=true;
-  try{const r=await post('api/idea_send',{folder:cwd,n:pick.n,id:pick.id,note:note.value.trim(),reopen});closeModal();
-   toast(r.reopening?L.sentReopen:info.open?L.sentOpen:L.sentLater);if(r.reopening){lastJob={state:'running',id:reopen};load()}}
-  catch(e){toast(errText(e.message));if(e.message==='list_changed'||e.message==='bad_idea'){closeModal();ideaModal(cwd,label,closedId)}}
-  sending=false}});
- modal(L.ideas,nodes,btns)}
+ for(const i of info.ideas){const row=document.createElement('div');row.className='irow';
+  const tx=document.createElement('span');tx.className='itx';tx.textContent=i.n+'. '+i.text+(i.waiting_in_inbox?' ('+L.inInbox+')':'');
+  const sb=document.createElement('button');sb.type='button';sb.className='btn reopen isend';sb.textContent=L.send1;
+  const box=document.createElement('div');box.className='ibox';box.hidden=true;
+  const note=document.createElement('textarea');note.className='note';note.maxLength=2000;note.rows=2;note.placeholder=L.notePh;note.setAttribute('aria-label',L.notePh);
+  const go=document.createElement('button');go.type='button';go.className='btn reopen';go.textContent=L.sendIdea;
+  go.onclick=async()=>{if(sending)return;sending=true;
+   try{const r=await post('api/idea_send',{folder:cwd,n:i.n,id:i.id,note:note.value.trim(),reopen});closeModal();
+    toast(r.reopening?L.sentReopen:info.open?L.sentOpen:L.sentLater);if(r.reopening){lastJob={state:'running',id:reopen};load()}}
+   catch(e){toast(errText(e.message));if(e.message==='list_changed'||e.message==='bad_idea'){closeModal();ideaModal(cwd,label,closedId)}}
+   sending=false};
+  sb.onclick=()=>{box.hidden=!box.hidden;if(!box.hidden)note.focus()};
+  box.append(note,go);row.append(tx,sb,box);list.append(row)}
+ nodes.push(list);
+ for(const w of info.sends_waiting||[]){const p=para(L.sendWaiting.replace('{x}',w.idea));p.className='imut';nodes.push(p)}
+ const st=para(info.open?L.openIn.replace('{x}',info.open.name):(reopen?L.willReopen:L.noOpen));st.className='imut';nodes.push(st);
+ // new idea, in the same box (the lightbulb still saves new ideas)
+ const h=document.createElement('h3');h.textContent=L.newIdea;
+ const ta=document.createElement('textarea');ta.maxLength=1000;ta.rows=3;ta.setAttribute('aria-label',L.idea);
+ const n=document.createElement('div');n.className='cnt';n.textContent='0/1000';ta.oninput=()=>{n.textContent=ta.value.length+'/1000'};
+ const save=document.createElement('button');save.type='button';save.className='btn reopen';save.textContent=L.ideaSend;
+ let saving=false;
+ save.onclick=async()=>{const v=ta.value.trim();if(!v){ta.focus();return}if(saving)return;saving=true;
+  try{await post('api/idea',{folder:cwd,text:v});closeModal();toast(L.ideaSaved)}catch(e){toast(errText(e.message))}saving=false};
+ nodes.push(h,ta,n,save);
+ modal(L.ideas,nodes,[{t:L.close2}])}
 function newIdeaModal(cwd,label){
  const ta=document.createElement('textarea');ta.maxLength=1000;ta.rows=5;ta.setAttribute('aria-label',L.idea);
  const n=document.createElement('div');n.className='cnt';n.textContent='0/1000';ta.oninput=()=>{n.textContent=ta.value.length+'/1000'};

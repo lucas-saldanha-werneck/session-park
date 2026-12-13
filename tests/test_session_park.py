@@ -1127,10 +1127,14 @@ class TestIdeaPage(unittest.TestCase):
         self.assertIn("#mbody textarea{font:inherit;font-size:16px", html)   # no iOS zoom; dictation works in a textarea
         self.assertIn("post('api/idea',{folder:cwd,text:v})", html)
         for k in ("ideaQ:'", "ideaSaved:'", "bad_folder:'", "bad_text:'", "ideasQ:'", "notePh:'", "sendIdea:'",
-                  "sentOpen:'", "sentLater:'", "sentReopen:'", "willReopen:'", "list_changed:'", "no_idea_shelf:'"):
+                  "sentOpen:'", "send1:'", "sentLater:'", "sentReopen:'", "willReopen:'", "list_changed:'", "no_idea_shelf:'"):
             self.assertEqual(html.count(k), 2, k)  # en and pt
         self.assertIn("post('api/ideas',{folder:cwd})", html)
-        self.assertIn("post('api/idea_send',{folder:cwd,n:pick.n,id:pick.id,note:note.value.trim(),reopen})", html)
+        self.assertIn("post('api/idea_send',{folder:cwd,n:i.n,id:i.id,note:note.value.trim(),reopen})", html)
+        # the lightbulb box keeps the field for a new idea under the list
+        box = html[html.index("async function ideaModal("):html.index("function newIdeaModal(")]
+        self.assertIn("post('api/idea',{folder:cwd,text:v})", box)
+        self.assertIn("send1:'", html)
         self.assertIn("ideaBtn(s.cwd,s.name||short(s.cwd),kind==='closed'?s.id:'')", html)
 
 

@@ -47,13 +47,14 @@ and end of each transcript plus the new bytes since the last look, keyed by size
 
 Each row (open, closed, and the All tab's conversations) has a **lightbulb** button. It shows the ideas on the
 [idea-shelf](https://github.com/lucas-saldanha-werneck/idea-shelf) of that session's folder (idea-shelf 0.6.0 or later,
-read with its `idea-shelf-ideas` command), numbered as on the shelf, and says whether a session is open there. Pick one,
-add an optional note, and **Send to session**: the session of that folder hands the idea to Claude to implement, within
-about 10 s (after its current turn), with the note under it. With no session open in the folder the send waits and the
-next session that opens there sends it; on a **Closed** row the session is reopened and sends it as it starts.
-**New idea** opens a box to write or dictate a new idea for that folder: it is left for the plugin (0.5.0 or later) as one
-file in its inbox folder; a session open in that folder puts it on its shelf within about 10 s, tagged `[ext]`, and if
-none is open, the next one that opens does. One line, up to 1000 characters. With an older idea-shelf (no
+read with its `idea-shelf-ideas` command), numbered as on the shelf, and says whether a session is open there. Each
+idea has a **Send** button: it opens an optional note and **Send to session**, and the session of that folder hands
+the idea to Claude to implement, within about 10 s (after its current turn), with the note under it. With no session
+open in the folder the send waits and the next session that opens there sends it; on a **Closed** row the session is
+reopened and sends it as it starts. Under the list, the same box keeps the **New idea** field to write or dictate a new
+idea for that folder: **Save idea** leaves it for the plugin (0.5.0 or later) as one file in its inbox folder; a session
+open in that folder puts it on its shelf within about 10 s, tagged `[ext]`, and if none is open, the next one that opens
+does. One line, up to 1000 characters. With an older idea-shelf (no
 `idea-shelf-ideas`), the lightbulb opens the New idea box straight away.
 
 At the bottom:
