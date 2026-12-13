@@ -139,6 +139,34 @@ class TestList(Base):
         self.assertTrue(sp.open_sessions(self.cfg, self.mac)[0]["protected"])
 
 
+class TestEndedOutside(Base):
+    def ids(self, st):
+        return [c["id"] for c in st["closed"]]
+
+    def test_killed_session_joins_closed_once(self):
+        self.assertEqual(self.ids(sp.state(self.cfg, self.mac)), [])
+        self.mac.alive_pids -= {100, 150, 200, 201}   # killed from a shell, tmux session gone
+        self.mac.sessions = set()
+        st = sp.state(self.cfg, self.mac)
+        self.assertEqual(self.ids(st), [SID])
+        self.assertEqual(st["closed"][0]["ended"], "outside")
+        self.assertEqual(self.ids(sp.state(self.cfg, self.mac)), [SID])  # no duplicate on the next look
+
+    def test_clear_in_same_process_is_not_closed(self):
+        sp.state(self.cfg, self.mac)
+        self.write_session(200, SID2, "idle", "t1:@1.%1")   # /clear: same pid, new id
+        st = sp.state(self.cfg, self.mac)
+        self.assertEqual(self.ids(st), [])
+        self.assertEqual([s["id"] for s in st["open"]], [SID2])
+
+    def test_closed_here_is_not_added_again(self):
+        sp.state(self.cfg, self.mac)
+        sp.close_session(self.cfg, self.mac, SID)
+        closed = sp.state(self.cfg, self.mac)["closed"]
+        self.assertEqual([c["id"] for c in closed], [SID])
+        self.assertIsNone(closed[0].get("ended"))
+
+
 class TestClose(Base):
     def test_close_saves_state_then_stops_only_that_session(self):
         res = sp.close_session(self.cfg, self.mac, SID)

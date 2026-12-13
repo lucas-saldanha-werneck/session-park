@@ -192,7 +192,7 @@ const S={
   closeAllQ:'Close {n} sessions? Each one is saved first and can be reopened.',nothing:'Nothing to do.',
   runningQ:'{x} is working now. Stop it anyway?',runningQn:'These are working now: {x}. Stop them anyway?',
   allAnyway:'Close all anyway',onlyIdle:'Only the idle ones',stopAnyway:'Stop and close',
-  reopenAllQ:'Reopen the {n} sessions the last Close all closed, one by one?',wasBusy:'was working',
+  reopenAllQ:'Reopen the {n} sessions the last Close all closed, one by one?',wasBusy:'was working',endedOut:'ended outside',
   closedN:'Closed {n}. About {m} MB freed.',reopenedN:'Reopened {n}.',failedN:'Failed: {x}.',
   checking:'Reading the changelog…',classifying:'Sorting the changes…',installed:'Installed',latest:'Latest',
   upToDate:'Already on the latest version.',g1:'May break here',g2:'Improves things for us',g3:'Other news worth knowing',
@@ -220,7 +220,7 @@ const S={
   closeAllQ:'Fechar {n} sessões? Cada uma é salva antes e pode ser religada.',nothing:'Nada a fazer.',
   runningQ:'{x} está rodando. Parar mesmo assim?',runningQn:'Estão rodando: {x}. Parar mesmo assim?',
   allAnyway:'Fechar todas mesmo assim',onlyIdle:'Só as paradas',stopAnyway:'Parar e fechar',
-  reopenAllQ:'Religar as {n} sessões que o último Fechar tudo fechou, uma por vez?',wasBusy:'estava rodando',
+  reopenAllQ:'Religar as {n} sessões que o último Fechar tudo fechou, uma por vez?',wasBusy:'estava rodando',endedOut:'terminou fora',
   closedN:'{n} fechadas. Cerca de {m} MB liberados.',reopenedN:'{n} religadas.',failedN:'Falharam: {x}.',
   checking:'Lendo o changelog…',classifying:'Separando as mudanças…',installed:'Instalada',latest:'Mais nova',
   upToDate:'Já está na versão mais nova.',g1:'Pode quebrar aqui',g2:'Melhora coisas que usamos',g3:'Outras novidades',
@@ -275,6 +275,7 @@ function item(s,kind,job){
  if(kind==='open'&&s.status==='agent'&&s.bg&&s.bg.length){const w=document.createElement('div');w.className='bgl';
   w.textContent=bgCount(s.bg);m._bg=w}
  if(kind==='closed'&&s.was_busy){const bd=document.createElement('span');bd.className='badge';bd.textContent=L.wasBusy;t.append(bd)}
+ if(kind==='closed'&&s.ended==='outside'){const bd=document.createElement('span');bd.className='tag';bd.textContent=L.endedOut;t.append(bd)}
  c.textContent=(kind==='suggest'?L.idle.replace('{t}',dur(s.idle_s)):kind==='open'?ago(s.last):L.closedAt+' '+ago(s.closed_at))+' · '+short(s.cwd);
  if(kind==='suggest'){kind='open';s=Object.assign({status:'idle'},s)}
  m.append(t,c);if(m._bg)m.append(m._bg);li.append(m);
