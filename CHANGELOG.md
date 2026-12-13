@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0 - 2026-12-13
+
+- The lightbulb now shows the ideas on that folder's idea shelf (idea-shelf 0.6.0+, through its `idea-shelf-ideas` command), numbered, and whether a session is open there. Pick one, add an optional note and Send to session: the folder's session hands it to Claude to implement within about 10 s; with none open it waits for the next one, and on a Closed row the session is reopened and sends it as it starts. New idea keeps the old box. New endpoints `/api/ideas` and `/api/idea_send`; new setting `idea_shelf_ideas`.
+
 ## 0.11.1 - 2026-12-12
 
 - The search box has an X (44 px, easy to tap on a phone) that shows only while there is text. It clears the search

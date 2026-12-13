@@ -45,10 +45,16 @@ background) cannot be opened twice. Robots are hidden unless "show robots" is on
 first prompt starts with one of `robot_prompts`. The index (`all-index.json` in the state folder) reads only the start
 and end of each transcript plus the new bytes since the last look, keyed by size and modification time.
 
-Each row (open, closed, and the All tab's conversations) has a **lightbulb** button: it opens a box to write or dictate
-an idea for that session's folder. The idea is left for the [idea-shelf](https://github.com/lucas-saldanha-werneck/idea-shelf)
-plugin (0.5.0 or later) as one file in its inbox folder; a session open in that folder puts it on its shelf within
-about 10 s, tagged `[ext]`, and if none is open, the next one that opens does. One line, up to 1000 characters.
+Each row (open, closed, and the All tab's conversations) has a **lightbulb** button. It shows the ideas on the
+[idea-shelf](https://github.com/lucas-saldanha-werneck/idea-shelf) of that session's folder (idea-shelf 0.6.0 or later,
+read with its `idea-shelf-ideas` command), numbered as on the shelf, and says whether a session is open there. Pick one,
+add an optional note, and **Send to session**: the session of that folder hands the idea to Claude to implement, within
+about 10 s (after its current turn), with the note under it. With no session open in the folder the send waits and the
+next session that opens there sends it; on a **Closed** row the session is reopened and sends it as it starts.
+**New idea** opens a box to write or dictate a new idea for that folder: it is left for the plugin (0.5.0 or later) as one
+file in its inbox folder; a session open in that folder puts it on its shelf within about 10 s, tagged `[ext]`, and if
+none is open, the next one that opens does. One line, up to 1000 characters. With an older idea-shelf (no
+`idea-shelf-ideas`), the lightbulb opens the New idea box straight away.
 
 At the bottom:
 
@@ -131,7 +137,8 @@ session-park serve           run the page (what the LaunchAgent does)
   "robot_prompts": [],
   "auto_prompts": [],
   "load_log": "~/Library/Logs/carga-vigia/carga.jsonl",
-  "idea_inbox": ""
+  "idea_inbox": "",
+  "idea_shelf_ideas": ""
 }
 ```
 
@@ -145,6 +152,7 @@ command run with `-p` to sort the changelog (empty shows the raw report). `updat
 script (default: the newest one in the plugin cache).
 `all_root`: the folder whose conversations the All tab lists. `robot_prompts`: first-prompt prefixes that mark a
 robot. `auto_prompts`: prefixes of prompts typed by automation (for example an auto-resume hook), never used as a title.
+`idea_shelf_ideas`: path of idea-shelf's `idea-shelf-ideas` command (empty = the newest version in the plugin cache).
 `idea_inbox`: where the lightbulb leaves ideas (empty = `$IDEA_SHELF_INBOX`, or idea-shelf's default
 `~/.local/share/idea-shelf/inbox`).
 

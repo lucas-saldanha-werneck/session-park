@@ -8,7 +8,7 @@ Control (the user's `claude` command creates the tmux session, as when they open
 
 Python 3.9+ standard library only (macOS ships 3.9 as /usr/bin/python3).
 """
-import json, math, os, re, secrets, shlex, signal, subprocess, sys, tempfile, threading, time, urllib.parse
+import glob, json, math, os, re, secrets, shlex, signal, subprocess, sys, tempfile, threading, time, urllib.parse
 
 HOME = os.path.expanduser("~")
 # One writer at a time for the state and config files and for keys typed into a pane (the server is threaded).
@@ -16,7 +16,7 @@ LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 SEEN_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.11.1"
+VERSION = "0.12.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -63,6 +63,9 @@ DEFAULTS = {
     # Lightbulb button: where an idea for a session's folder is left for the idea-shelf plugin ("" = $IDEA_SHELF_INBOX,
     # or ~/.local/share/idea-shelf/inbox, the plugin's default).
     "idea_inbox": "",
+    # The idea-shelf plugin's idea-shelf-ideas command (0.6.0 or later), used to list a folder's ideas and send one to
+    # its session ("" = the newest one in the plugin cache).
+    "idea_shelf_ideas": "",
 }
 
 # Settings the page may change (written back to the config file): key -> (min, max)
@@ -751,6 +754,74 @@ def write_idea(cfg, folder, text, source="session-park"):
 
 class Refused(Exception):
     pass
+
+
+_IDEAS_MOD = {}
+
+
+def ideas_cli(cfg):
+    """The idea-shelf plugin's idea-shelf-ideas command, loaded as a module (None when not installed)."""
+    import importlib.machinery
+    import importlib.util
+    path = os.path.expanduser(cfg.get("idea_shelf_ideas") or "")
+    if not path:
+        def ver(p):
+            try:
+                return tuple(int(x) for x in os.path.basename(os.path.dirname(os.path.dirname(p))).split("."))
+            except ValueError:
+                return (0,)
+        found = glob.glob(os.path.join(cfg["claude_dir"], "plugins", "cache", "*", "idea-shelf", "*", "bin",
+                                       "idea-shelf-ideas"))
+        path = max(found, key=ver) if found else ""
+    if not path or not os.path.isfile(path):
+        return None
+    if path not in _IDEAS_MOD:
+        loader = importlib.machinery.SourceFileLoader("idea_shelf_ideas", path)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("idea_shelf_ideas", loader))
+        loader.exec_module(mod)
+        _IDEAS_MOD[path] = mod
+    return _IDEAS_MOD[path]
+
+
+def idea_store(cfg, cli):
+    """The idea-shelf plugin's saved store file in this Claude config folder (a missing file: no idea saved yet)."""
+    folder = os.path.join(cfg["claude_dir"], "plugins", "store")
+    return cli.store_file(folder) or os.path.join(folder, "idea-shelf-none.json")
+
+
+def folder_ideas(cfg, mac, folder):
+    """A folder's ideas (numbered as on its shelf), the sends still waiting, and its open session, if any."""
+    if not isinstance(folder, str) or not os.path.isabs(folder):
+        raise Refused("bad_folder")
+    cli = ideas_cli(cfg)
+    if cli is None:
+        raise Refused("no_idea_shelf")
+    info = cli.listing(folder, idea_store(cfg, cli), idea_inbox(cfg))
+    s = next((x for x in open_sessions(cfg, mac) if x["cwd"] == folder), None)
+    return {"ideas": info["ideas"], "sends_waiting": info["sends_waiting"],
+            "open": ({"id": s["id"], "name": s["name"], "status": s["status"]} if s else None)}
+
+
+def send_idea(cfg, mac, folder, n, idea_id=None, note=""):
+    """Asks the session of `folder` to send idea number n to Claude, with an optional note (idea-shelf 0.6.0+). An open
+    session sends it within about 10 s; with none open, the next one that opens in the folder does."""
+    if not isinstance(folder, str) or not os.path.isabs(folder) or not os.path.isdir(folder):
+        raise Refused("bad_folder")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise Refused("bad_idea")
+    if idea_id is not None and (not isinstance(idea_id, int) or isinstance(idea_id, bool)):
+        raise Refused("bad_idea")
+    if not isinstance(note, str) or len(" ".join(note.split())) > 2000:
+        raise Refused("bad_note")
+    cli = ideas_cli(cfg)
+    if cli is None:
+        raise Refused("no_idea_shelf")
+    try:
+        cli.send(folder, n, note, expect_id=idea_id, source="session-park", store_path=idea_store(cfg, cli),
+                 inbox=idea_inbox(cfg))
+    except ValueError as e:
+        raise Refused("list_changed" if "changed" in str(e) else "bad_idea")
+    log(cfg, f"idea {n} sent to {folder} ({len(note)} chars of note)")
 
 
 def close_session(cfg, mac, sid, progress=lambda m: None, force=False, batch=None):
@@ -1860,6 +1931,28 @@ def serve(cfg, mac=None):
                     log(cfg, f"idea not written: {e}")
                     return self.send(500, {"error": "idea_write"})
                 return self.send(200, {"ok": True})
+            if path == "/api/ideas":
+                try:
+                    return self.send(200, folder_ideas(cfg, mac, body.get("folder")))
+                except Refused as e:
+                    return self.send(400, {"error": str(e)})
+                except (OSError, ValueError) as e:
+                    log(cfg, f"ideas not read: {e}")
+                    return self.send(500, {"error": "idea_read"})
+            if path == "/api/idea_send":
+                reopen = str(body.get("reopen") or "")
+                if reopen and not re.fullmatch(r"[0-9a-f-]{36}", reopen):
+                    return self.send(400, {"error": "bad id"})
+                try:
+                    send_idea(cfg, mac, body.get("folder"), body.get("n"), body.get("id"), body.get("note") or "")
+                except Refused as e:
+                    return self.send(400, {"error": str(e)})
+                except OSError as e:
+                    log(cfg, f"idea send not written: {e}")
+                    return self.send(500, {"error": "idea_write"})
+                # A closed session of that folder: reopen it, and it sends the idea as it starts.
+                reopening = bool(reopen) and jobs.start("reopen", reopen, lambda p: reopen_session(cfg, mac, reopen, p))
+                return self.send(200, {"ok": True, "reopening": reopening})
             if path in ("/api/update/check", "/api/update/apply"):
                 if not updater.available():
                     return self.send(404, {"error": "no_update_cmd"})
