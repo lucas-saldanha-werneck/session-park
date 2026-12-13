@@ -79,6 +79,11 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 .tabs button{font:inherit;font-size:15px;font-weight:600;color:var(--mut);background:none;border:1px solid var(--line);border-radius:999px;padding:7px 16px;cursor:pointer}
 .tabs button[aria-selected=true]{background:#2b2e34;color:var(--tx);border-color:#2b2e34}
 .af{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0 6px}
+#top{grid-template-columns:minmax(0,1fr);margin:4px 0 8px}
+#top .seg{margin-left:0}
+#top .seg button{flex:1}
+body:not(.searching) #scope,body:not(.both) #h-all{display:none!important}
+body.searching .tabs,body.searching #bulk,body.searching #mac,body.searching #b-sug{display:none!important}
 .af input[type=search],.af select{font:inherit;font-size:16px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);min-width:0;width:100%}
 [hidden]{display:none!important}
 .grp{flex-wrap:wrap;row-gap:10px}
@@ -134,6 +139,7 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 <div class="wrap">
 <header><h1 id="h"></h1><span id="upd"></span>
 <button id="gear" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
+<div class="af" id="top"><input type="search" id="q" autocomplete="off"><div class="seg" role="group" id="scope"><button type="button" data-s="main"></button><button type="button" data-s="all"></button><button type="button" data-s="both"></button></div></div>
 <div class="tabs" role="tablist"><button type="button" role="tab" id="t-main" aria-selected="true"></button><button type="button" role="tab" id="t-all" aria-selected="false"></button></div>
 <form id="sets" hidden><label><span id="s-lbl"></span><input id="s-min" type="number" min="1" max="1440" step="1" inputmode="numeric"><span id="s-unit"></span></label>
 <div class="hint" id="s-ign-l"></div><textarea id="s-ign" rows="2" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
@@ -161,7 +167,8 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 </section>
 </div>
 <div id="v-all" hidden>
-<div class="af"><input type="search" id="a-q" autocomplete="off"><label><input type="checkbox" id="a-rob"><span id="a-robl"></span></label>
+<h2 id="h-all"></h2>
+<div class="af"><label><input type="checkbox" id="a-rob"><span id="a-robl"></span></label>
 </div>
 <div id="all-st"></div><ul id="all"></ul>
 </div>
@@ -172,7 +179,7 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 const CFG=__SP_CONFIG__;
 const S={
  en:{title:'Sessions',open:'Open',closed:'Closed',close:'Close',reopen:'Reopen',busy:'Working',closing:'Closing…',
-  opening:'Reopening…',wait:'Working…',stopping:'Stopping…',renaming:'Renaming…',slow:'Request sent, the Mac is slow.',nopen:'No terminal session open.',nclosed:'Nothing closed.',active:'active',closedAt:'closed',
+  opening:'Reopening…',wait:'Working…',stopping:'Stopping…',renaming:'Renaming…',slow:'Request sent, the Mac is slow.',nopen:'No terminal session open.',nclosed:'Nothing closed.',noMatch:'Nothing found.',scMain:'Sessions',scAll:'All',scBoth:'Both',active:'active',closedAt:'closed',
   ago:'{t} ago',now:'just now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
   back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',suggest:'Suggested to close',nsuggest:'None idle for {n} min or more.',
   idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',nFolders:'{n} folders',older:'Older conversations',moreN:'Show more ({n})',tabMain:'Sessions',tabAll:'All',search:'Search title, folder or first prompt',allFolders:'All folders',
@@ -200,7 +207,7 @@ const S={
    iterm_no_answer:'iTerm did not answer (a permission prompt on the Mac?). Nothing was closed.',bad_setting:'Use a whole number from 1 to 1440.',bad_name:'Use one line of up to 80 characters.',
    draft:'There is text typed in that session; rename it on the Mac.',no_prompt:'That session is not showing its empty input box (a question on screen?).'}},
  pt:{title:'Sessões',open:'Abertas',closed:'Fechadas',close:'Fechar',reopen:'Religar',busy:'Trabalhando',closing:'Fechando…',
-  opening:'Religando…',wait:'Trabalhando…',stopping:'Parando…',renaming:'Renomeando…',slow:'Pedido enviado, o Mac está lento.',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',active:'ativa',closedAt:'fechada',
+  opening:'Religando…',wait:'Trabalhando…',stopping:'Parando…',renaming:'Renomeando…',slow:'Pedido enviado, o Mac está lento.',nopen:'Nenhuma sessão de terminal aberta.',nclosed:'Nada fechado.',noMatch:'Nada encontrado.',scMain:'Sessões',scAll:'Todas',scBoth:'Ambas',active:'ativa',closedAt:'fechada',
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
   back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',suggest:'Sugeridas para fechar',nsuggest:'Nenhuma parada há {n} min ou mais.',
   idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',nFolders:'{n} pastas',older:'Conversas mais antigas',moreN:'Mostrar mais ({n})',tabMain:'Sessões',tabAll:'Todas',search:'Buscar título, pasta ou 1º prompt',allFolders:'Todas as pastas',
@@ -231,7 +238,7 @@ const L=S[CFG.lang]||S.en;L.err.check_again=L.check_again||'check_again';
 document.documentElement.lang=CFG.lang;document.title=L.title;
 const $=id=>document.getElementById(id);
 $('h').textContent=L.title;
-let SUG=[],last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[],BATCH=0;
+let LASTST=null,SUG=[],last=null,lastJob=null,timer=null,SET={suggest_idle_min:10},OPEN=[],CLOSED=[],BATCH=0;
 $('gear').setAttribute('aria-label',L.settings);$('gear').title=L.settings;
 $('s-lbl').textContent=L.sLbl;$('s-unit').textContent=L.sUnit;$('s-save').textContent=L.save;$('s-cancel').textContent=L.cancel;
 $('s-ign-l').textContent=L.ignL;
@@ -291,17 +298,18 @@ function item(s,kind,job){
   li.append(b)}
  return li}
 function draw(st){
- const job=st.job;
+ LASTST=st;const job=st.job;
+ const flt=Q.q&&Q.scope!=='all';
  SET=st.settings||SET;
  SUG=(st.suggest||[]).map(x=>x.id);
  $('b-sug').hidden=!SUG.length;$('b-sug').disabled=!!(job&&job.state==='running');
  for(const k of ['suggest','open','closed']){
-  st[k]=st[k]||[];
+  st[k]=st[k]||[];const rows=flt?st[k].filter(match):st[k];
   const ul=$(k);ul.textContent='';
-  const h=$('h-'+k);h.textContent=L[k];const n=document.createElement('span');n.textContent=st[k].length;h.append(n);
-  if(!st[k].length){const p=document.createElement('li');p.className='empty';p.style.background='none';p.style.border='0';
-   p.textContent=k==='open'?L.nopen:(k==='suggest'?L.nsuggest.replace('{n}',SET.suggest_idle_min):L.nclosed);ul.append(p)}
-  for(const s of st[k])ul.append(item(s,k,job))}
+  const h=$('h-'+k);h.textContent=L[k];const n=document.createElement('span');n.textContent=rows.length;h.append(n);
+  if(!rows.length){const p=document.createElement('li');p.className='empty';p.style.background='none';p.style.border='0';
+   p.textContent=flt?L.noMatch:k==='open'?L.nopen:(k==='suggest'?L.nsuggest.replace('{n}',SET.suggest_idle_min):L.nclosed);ul.append(p)}
+  for(const s of rows)ul.append(item(s,k,job))}
  // a job that just ended: say how it went, once
  if(job&&job.state!=='running'&&lastJob&&lastJob.state==='running'&&lastJob.id===job.id){
   if(job.state==='ok'){toast(bulkText(job)||(job.action==='close'?L.freed.replace('{n}',job.result.ram_mb):L.back.replace('{rc}',job.result.rc?L.on:L.off)))}
@@ -436,12 +444,27 @@ async function pollUpdate(gen){if(!UPOLL||gen!==UGEN)return;
  modal(L.update,nodes,[{t:L.close2}],true)}
 // ---------- "All" tab: one row per folder ----------
 const A={q:'',robots:false,busy:0};
-$('t-main').textContent=L.tabMain;$('t-all').textContent=L.tabAll;$('a-q').placeholder=L.search;$('a-robl').textContent=L.showRobots;
-function tab(which){const all=which==='all';$('v-main').hidden=all;$('v-all').hidden=!all;
+$('t-main').textContent=L.tabMain;$('t-all').textContent=L.tabAll;$('h-all').textContent=L.tabAll;$('q').placeholder=L.search;$('a-robl').textContent=L.showRobots;
+function tab(which){const all=which==='all';CUR=which;
  $('t-main').setAttribute('aria-selected',!all);$('t-all').setAttribute('aria-selected',all);
- localStorage.setItem('sp-tab',which);if(all)allLoad()}
+ localStorage.setItem('sp-tab',which);view()}
+// search at the top: Sessions (open + closed, filtered here), All (every conversation, server search) or Both
+let CUR='main';
+const Q={q:'',scope:['main','all','both'].includes(localStorage.getItem('sp-scope'))?localStorage.getItem('sp-scope'):'both'};
+function match(s){const t=[s.name,s.cwd,short(s.cwd),s.id].join(' ').toLowerCase();
+ return Q.q.toLowerCase().split(/\s+/).every(w=>t.includes(w))}
+function view(){const on=!!Q.q;
+ document.body.classList.toggle('searching',on);document.body.classList.toggle('both',on&&Q.scope==='both');
+ const showAll=on?Q.scope!=='main':CUR==='all';
+ $('v-main').hidden=on?Q.scope==='all':CUR==='all';$('v-all').hidden=!showAll;
+ for(const b of $('scope').children)b.setAttribute('aria-pressed',b.dataset.s===Q.scope);
+ A.q=on&&Q.scope!=='main'?Q.q:'';
+ if(LASTST)draw(LASTST);
+ if(showAll)allLoad()}
+for(const b of $('scope').children){b.textContent=L[{main:'scMain',all:'scAll',both:'scBoth'}[b.dataset.s]];
+ b.onclick=()=>{Q.scope=b.dataset.s;localStorage.setItem('sp-scope',Q.scope);view()}}
 $('t-main').onclick=()=>tab('main');$('t-all').onclick=()=>tab('all');
-let aq=null;$('a-q').oninput=()=>{clearTimeout(aq);aq=setTimeout(()=>{A.q=$('a-q').value.trim();allLoad()},250)};
+let aq=null;$('q').oninput=()=>{clearTimeout(aq);aq=setTimeout(()=>{Q.q=$('q').value.trim();view()},250)};
 $('a-rob').onchange=()=>{A.robots=$('a-rob').checked;allLoad()};
 const qsOf=o=>new URLSearchParams(Object.assign({q:A.q,robots:A.robots?'1':'0'},o));
 async function allLoad(){
@@ -499,7 +522,7 @@ function allItem(it){
  const t=document.createElement('div');t.className='t';t.textContent=it.title||it.id.slice(0,8);tags(t,it);
  const c=document.createElement('div');c.className='c';c.textContent=ago(it.last)+' · '+L.prompts.replace('{n}',it.prompts);
  m.append(t,c);tapTarget(it,m,li);li.append(m);return li}
-if(localStorage.getItem('sp-tab')==='all')tab('all');
+tab(localStorage.getItem('sp-tab')==='all'?'all':'main');
 async function startUpdate(force){try{await post('api/update/apply',{force,target:UTARGET})}catch(e){toast(errText(e.message));return}UPOLL=true;pollUpdate(++UGEN)}
 
 // ---------- Mac load charts ----------

@@ -33,7 +33,10 @@ A page with the session lists on top and the Mac's load below them:
 A second tab, **All**, lists every Claude Code conversation whose folder is inside `all_root` (default: your home
 folder): title (its `/rename` name, or the first prompt you typed), folder, last activity and how many prompts you
 typed, grouped by folder (one row per folder, most recent first; the row opens the newest one, the chevron lists the
-older ones). Search keeps results under their folder. Tap one to resume it in a new terminal window, the same
+older ones). Search keeps results under their folder.
+
+The search box at the top looks in **Sessions** (open and closed), **All** or **Both**; the scope buttons appear
+once you type. While a search is on, the tabs, the bulk buttons and the Mac section are hidden. Tap one to resume it in a new terminal window, the same
 way as Reopen; an open one links to its Remote Control page instead, and one running elsewhere (desktop app,
 background) cannot be opened twice. Robots are hidden unless "show robots" is on: headless runs (`claude -p`, entrypoint
 `sdk-*`), prompts sent by an SDK caller, subagent files, conversations with no prompt typed by a person, and those whose
