@@ -693,6 +693,10 @@ class TestPage(unittest.TestCase):
         for s in ('data-s="main"', 'data-s="all"', 'data-s="both"'):
             self.assertIn(s, self.html)
         self.assertNotIn('id="a-q"', self.html)
+        # an X that clears the search, shown only with text, 44 px to tap
+        self.assertIn('id="q-x" hidden', self.html)
+        self.assertIn("#q-x{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px", self.html)
+        self.assertIn("$('q-x').hidden=!$('q').value", self.html)
         self.assertIn("body.searching .tabs,body.searching #bulk,body.searching #mac,body.searching #b-sug", self.html)
         self.assertIn("st[k].filter(match)", self.html)
         for k in ("noMatch:'", "scMain:'", "scAll:'", "scBoth:'"):

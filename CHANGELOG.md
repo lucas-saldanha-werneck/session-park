@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1 - 2026-12-12
+
+- The search box has an X (44 px, easy to tap on a phone) that shows only while there is text. It clears the search
+  and goes back to the list of the tab you were on.
+
 ## 0.11.0 - 2026-12-12
 
 - A lightbulb button on every row (open, closed and the All tab) opens a box to write or dictate an idea for that
