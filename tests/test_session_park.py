@@ -658,6 +658,18 @@ class TestPage(unittest.TestCase):
             self.assertIn(call, self.html)
         self.assertEqual(self.html.count("slow:'"), 2)  # en and pt
 
+    def test_search_at_the_top_with_scope(self):
+        # one search box above the tabs; scope Sessions / All / Both; bulk buttons hidden while searching
+        pos = [self.html.index(x) for x in ('id="q"', 'id="scope"', 'role="tablist"', 'id="v-main"', 'id="v-all"')]
+        self.assertEqual(pos, sorted(pos))
+        for s in ('data-s="main"', 'data-s="all"', 'data-s="both"'):
+            self.assertIn(s, self.html)
+        self.assertNotIn('id="a-q"', self.html)
+        self.assertIn("body.searching .tabs,body.searching #bulk,body.searching #mac,body.searching #b-sug", self.html)
+        self.assertIn("st[k].filter(match)", self.html)
+        for k in ("noMatch:'", "scMain:'", "scAll:'", "scBoth:'"):
+            self.assertEqual(self.html.count(k), 2)  # en and pt
+
     def test_launch_agent_is_interactive(self):
         self.assertIn("<key>ProcessType</key><string>Interactive</string>", sp.PLIST)
 

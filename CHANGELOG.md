@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 - 2026-12-12
+
+- One search box at the top of the page, with a scope: **Sessions** (the open and closed sessions of the first tab,
+  filtered on the page by name, folder or id), **All** (every conversation, the same search the All tab had) or
+  **Both** (the filtered sessions first, then the matching conversations under an "All" heading). The scope buttons
+  show only while something is typed; the choice is kept in the browser (default Both). While searching, the tabs,
+  "Close suggested", the bottom buttons and the Mac section are hidden, so a bulk button never acts on rows you do not see.
+
 ## 0.8.1 - 2026-12-10
 
 - Fix: "Check and update Claude Code" no longer says "Already on the latest version" when the check itself failed. When
