@@ -26,6 +26,8 @@ A page with the session lists on top and the Mac's load below them:
   `https://claude.ai/code/session_…`, which iOS hands to the Claude app). The pencil renames a session: an open one
   gets `/rename <name>` typed into its own tmux pane (only when it is idle and nothing is typed in its input box), so
   the new name also shows in the Claude app; a closed one keeps the new name for Reopen.
+- A session that ended without this page (killed, crashed, Mac restart) joins **Closed** with an "ended outside"
+  tag; `session-park adopt <id>` adds one that ended before this version.
 - **Closed**: **Reopen** opens an iTerm window at the same position and size and runs
   `claude --resume <id> --remote-control <name>`, so the conversation comes back and the session shows up again in the
   Claude app (Remote Control).

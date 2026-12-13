@@ -14,8 +14,9 @@ HOME = os.path.expanduser("~")
 # One writer at a time for the state and config files and for keys typed into a pane (the server is threaded).
 LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
+SEEN_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -950,8 +951,78 @@ def _forget(cfg, sid):
     log(cfg, f"forgot {sid[:8]}")
 
 
+def seen_path(cfg):
+    return os.path.join(cfg["state_dir"], "seen.json")
+
+
+def ended_entry(cfg, sid, name, cwd, last, tmux="", rc=True):
+    """A closed-list entry for a session that ended without this tool (kill, crash, Mac restart)."""
+    return {"id": sid, "name": name, "cwd": cwd, "tmux": tmux, "rc": rc, "bounds": None,
+            "closed_at": max(last or 0, transcript_mtime(cfg, sid)), "last": last, "ram_mb": None, "ended": "outside"}
+
+
+def note_ended(cfg, mac, opened):
+    """Sessions this page saw open that are gone, and were not closed here, join the closed list (no duplicates).
+
+    seen.json keeps the open sessions of the last look, so a session killed from a shell, one that crashed and all of
+    them after a Mac restart show up as closed with Reopen. Not added: an id already in the closed list, an id still
+    running anywhere (desktop app, background), and an id whose process is still alive (a /clear goes on under a new
+    id in the same process)."""
+    with SEEN_LOCK:
+        seen = load_json_file(seen_path(cfg))
+        seen = seen if isinstance(seen, dict) else {}
+        now_ids = {s["id"] for s in opened if s.get("id")}
+        gone = [v for k, v in seen.items() if k not in now_ids and isinstance(v, dict)]
+        if gone:
+            have = {c["id"] for c in load_closed(cfg)}
+            running = running_ids(cfg, mac)
+            add = []
+            for g in gone:
+                pid = g.get("pid")
+                if g["id"] in have or g["id"] in running or (isinstance(pid, int) and mac.alive(pid)):
+                    continue
+                if not g.get("cwd"):
+                    continue
+                add.append(ended_entry(cfg, g["id"], g.get("name") or os.path.basename(g["cwd"]), g["cwd"], g.get("last"),
+                                       g.get("tmux") or "", bool(g.get("rc"))))
+                log(cfg, f"ended outside {g['id'][:8]} {g.get('name')!r}: added to the closed list")
+            if add:
+                have = {c["id"] for c in load_closed(cfg)}  # read again right before the write
+                save_closed(cfg, load_closed(cfg) + [a for a in add if a["id"] not in have])
+        new = {s["id"]: {k: s.get(k) for k in ("id", "pid", "name", "cwd", "tmux", "rc", "last")}
+               for s in opened if s.get("id")}
+        if new != seen:
+            write_json(seen_path(cfg), new)
+
+
+def adopt(cfg, mac, sid):
+    """Puts one conversation that ended outside this tool in the closed list, by id (from the All index)."""
+    if any(c["id"] == sid for c in load_closed(cfg)):
+        raise Refused("already_closed")
+    if sid in running_ids(cfg, mac) or any(s["id"] == sid for s in open_sessions(cfg, mac)):
+        raise Refused("already_open")
+    idx = AllIndex(cfg)
+    idx.refresh()
+    r = next((v for k, v in idx.rows.items() if os.path.basename(k)[:-6] == sid), None)
+    if not r or not r.get("cwd"):
+        raise Refused("not_found")
+    raw = r.get("title") or r.get("agent") or os.path.basename(r["cwd"]) or "session"
+    try:
+        name = clean_name(raw.lstrip("-")[:60])
+    except Refused:
+        name = os.path.basename(r["cwd"]) or "session"
+    e = ended_entry(cfg, sid, name, r["cwd"], transcript_mtime(cfg, sid))
+    save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid] + [e])
+    log(cfg, f"adopted {sid[:8]} {name!r} into the closed list")
+    return e
+
+
 def state(cfg, mac):
     opened = open_sessions(cfg, mac)
+    try:
+        note_ended(cfg, mac, opened)
+    except Exception as e:  # noqa: BLE001 - never let this hide the list
+        log(cfg, f"ended-outside check failed: {type(e).__name__}: {e}")
     ids = {s["id"] for s in opened}
     closed = []
     for e in sorted(load_closed(cfg), key=lambda x: -x.get("closed_at", 0)):
@@ -969,7 +1040,7 @@ def state(cfg, mac):
     suggest.sort(key=lambda s: -s["idle_s"])
     return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": suggest,
             "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected", "bg")} for s in opened],
-            "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy", "batch")} for c in closed],
+            "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy", "batch", "ended")} for c in closed],
             "last_batch": len(last_batch(closed))}
 
 
@@ -1848,7 +1919,7 @@ def main(argv=None):
     cfg = load_config()
     cmd = a[0] if a else "list"
     if cmd in ("-h", "--help", "help"):
-        print("usage: session-park [list | close <id> | reopen <id> | forget <id> | serve | install | --version]")
+        print("usage: session-park [list | close <id> | reopen <id> | forget <id> | adopt <id> | serve | install | --version]")
         return 0
     if cmd == "--version":
         print(VERSION)
@@ -1864,11 +1935,13 @@ def main(argv=None):
         for c in st["closed"]:
             print(f"  {c['id']}  closed {fmt_age(c['closed_at'])} ago  {c['name']}")
         return 0
-    if cmd in ("close", "reopen", "forget") and len(a) == 2:
+    if cmd in ("close", "reopen", "forget", "adopt") and len(a) == 2:
         try:
             if cmd == "forget":
                 forget(cfg, a[1])
                 res = {"ok": True}
+            elif cmd == "adopt":
+                res = adopt(cfg, mac, a[1])
             else:
                 res = (close_session if cmd == "close" else reopen_session)(cfg, mac, a[1], lambda m: print("..", m))
         except Refused as e:

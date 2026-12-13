@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 - 2026-12-12
+
+- Sessions that end without session-park (killed from a shell, crashed, or all of them after a Mac restart) now show
+  in the Closed list with Reopen and an "ended outside" tag. The server keeps the open sessions of its last look in
+  `seen.json` (state folder); one that is gone, was not closed here, is not running anywhere and whose process is dead
+  joins the list once. A `/clear` (same process, new id) is not taken for an ending.
+- `session-park adopt <id>` puts one conversation that ended earlier (before this version) in the Closed list.
+
 ## 0.9.0 - 2026-12-12
 
 - One search box at the top of the page, with a scope: **Sessions** (the open and closed sessions of the first tab,
