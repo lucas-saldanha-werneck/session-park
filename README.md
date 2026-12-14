@@ -2,6 +2,7 @@
 
 [![test](https://github.com/lucas-saldanha-werneck/session-park/actions/workflows/test.yml/badge.svg)](https://github.com/lucas-saldanha-werneck/session-park/actions/workflows/test.yml)
 [![License](https://img.shields.io/github/license/lucas-saldanha-werneck/session-park)](LICENSE)
+[![plugin score](https://img.shields.io/badge/plugin%20score-95.0%20A-brightgreen)](https://github.com/NVIDIA/SkillEvaluator)
 
 Close the Claude Code sessions you are not using, so they stop holding memory and CPU, and reopen them later
 exactly where they were. Made for a small Mac (8 GB) that runs many Claude Code sessions in iTerm2 + tmux, and for
