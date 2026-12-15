@@ -16,7 +16,7 @@ LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 SEEN_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -101,7 +101,7 @@ def load_config(path=None):
 
 def run(cmd, timeout=30, **kw):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, **kw)
     except (FileNotFoundError, PermissionError) as e:
         return subprocess.CompletedProcess(cmd, 127, "", str(e))
     except subprocess.TimeoutExpired:
@@ -221,6 +221,11 @@ class Mac:
         if not m:
             return None
         return round(float(m.group(1)) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[m.group(2)])
+
+    def tty_procs(self, tty):
+        """Command names of the processes on a terminal device (e.g. "/dev/ttys005")."""
+        r = run(["ps", "-t", tty.replace("/dev/", ""), "-o", "comm="], timeout=10)
+        return [os.path.basename(l.strip()).lstrip("-") for l in r.stdout.splitlines() if l.strip()]
 
     def kill(self, pid, sig):
         try:
@@ -705,16 +710,77 @@ def parse_bounds(text):
         return None
 
 
-def window_of_tty(mac, tty):
+ITERM = {"down_until": 0.0}   # iTerm did not answer a moment ago: skip it for a while instead of waiting again
+ITERM_DOWN_S = 90
+
+
+def iterm_is_down(mac):
+    return mac.now() < ITERM["down_until"]
+
+
+def mark_iterm_down(cfg, mac, why):
+    if not iterm_is_down(mac):
+        log(cfg, f"iTerm is not answering ({why.strip()[:120]}); skipping it for {ITERM_DOWN_S}s")
+    ITERM["down_until"] = mac.now() + ITERM_DOWN_S
+
+
+def window_of_tty(cfg, mac, tty):
+    """The iTerm window of a tty: a dict, None (iTerm answered, no such tab) or raises Refused("iterm_no_answer")."""
+    if iterm_is_down(mac):
+        raise Refused("iterm_no_answer")
     r = mac.osa(FIND_TTY_OSA.format(tty=as_str(tty)))
     if r.returncode != 0:
-        # iTerm did not answer (a permission prompt waiting on screen, or iTerm busy). Stop here: going on would
-        # lose the window position and leave an empty window behind.
+        mark_iterm_down(cfg, mac, r.stderr)
         raise Refused("iterm_no_answer")
     parts = r.stdout.strip().split("|")
     if len(parts) != 4:
         return None
     return {"window": parts[0], "bounds": parse_bounds(parts[1]), "tabs": int(parts[2]), "panes": int(parts[3])}
+
+
+def close_tab(cfg, mac, tty):
+    """Close the iTerm tab of a tty. True when it is gone (or never was there), False when iTerm did not answer."""
+    if iterm_is_down(mac):
+        return False
+    r = mac.osa(CLOSE_TTY_OSA.format(tty=as_str(tty)), 20)
+    if r.returncode != 0:
+        mark_iterm_down(cfg, mac, r.stderr)
+        return False
+    return True
+
+
+# Tabs this tool must close once their tmux session is gone: [{"tty", "tmux", "since"}]. A tab that could not be
+# closed right away (iTerm not answering) stays here and the background sweep retries it.
+def tabs_path(cfg):
+    return os.path.join(cfg["state_dir"], "tabs.json")
+
+
+def load_tabs(cfg):
+    try:
+        with open(tabs_path(cfg)) as f:
+            d = json.load(f)
+        return [t for t in d if isinstance(t, dict) and t.get("tty") and t.get("tmux")]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def save_tabs(cfg, items):
+    write_json(tabs_path(cfg), items)
+
+
+def note_tab(cfg, mac, tty, tmux):
+    with LOCK:
+        items = load_tabs(cfg)
+        if any(t["tty"] == tty and t["tmux"] == tmux for t in items):
+            return
+        save_tabs(cfg, [t for t in items if t["tty"] != tty] + [{"tty": tty, "tmux": tmux, "since": mac.now()}])
+
+
+def drop_tab(cfg, tty):
+    with LOCK:
+        items = load_tabs(cfg)
+        if any(t["tty"] == tty for t in items):
+            save_tabs(cfg, [t for t in items if t["tty"] != tty])
 
 
 def window_bounds(mac, wid):
@@ -858,7 +924,13 @@ def close_session(cfg, mac, sid, progress=lambda m: None, force=False, batch=Non
     clients = [l.strip() for l in mac.tmux("list-clients", "-t", f"={s['tmux']}", "-F", "#{client_tty}").stdout.splitlines() if l.strip()]
     win = None
     for tty in clients:
-        win = window_of_tty(mac, tty)
+        note_tab(cfg, mac, tty, s["tmux"])
+        try:
+            win = window_of_tty(cfg, mac, tty)
+        except Refused:
+            # iTerm does not answer: close through tmux anyway. The tab stays in tabs.json and is closed later.
+            log(cfg, f"close {sid[:8]}: iTerm did not answer; closing through tmux, tab {tty} left for the sweep")
+            break
         if win:
             win["tty"] = tty
             break
@@ -894,12 +966,20 @@ def close_session(cfg, mac, sid, progress=lambda m: None, force=False, batch=Non
         log(cfg, f"close {sid[:8]}: Claude did not exit in 20 s after SIGTERM; sent SIGKILL")
     mac.sleep(1)
     # Only this session; never kill-server. "=" makes tmux match the exact name.
-    mac.tmux("kill-session", "-t", f"={s['tmux']}")
-    if win:
+    for attempt in range(3):
+        mac.tmux("kill-session", "-t", f"={s['tmux']}")
+        if s["tmux"] not in mac.tmux("list-sessions", "-F", "#{session_name}").stdout.split():
+            break
+        log(cfg, f"close {sid[:8]}: tmux {s['tmux']} still there after kill-session (try {attempt + 1}); again")
+        mac.sleep(1)
+    tab_pending = []
+    for tty in clients:
         mac.sleep(0.5)
-        r = mac.osa(CLOSE_TTY_OSA.format(tty=as_str(win["tty"])))
-        if r.returncode != 0:
-            log(cfg, f"close {sid[:8]}: could not close the iTerm tab: {r.stderr.strip()[:200]}")
+        if close_tab(cfg, mac, tty):
+            drop_tab(cfg, tty)
+        else:
+            tab_pending.append(tty)
+            log(cfg, f"close {sid[:8]}: iTerm tab {tty} not closed (iTerm not answering); the sweep will retry")
     gone = [p for p in pids if mac.alive(p)]
     for _ in range(10):  # child processes (MCP servers) can take a few seconds to exit after the hangup
         if not gone:
@@ -909,12 +989,23 @@ def close_session(cfg, mac, sid, progress=lambda m: None, force=False, batch=Non
     still = s["tmux"] in mac.tmux("list-sessions", "-F", "#{session_name}").stdout.split()
     entry["closed_at"] = mac.now()
     save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid] + [entry])
-    log(cfg, f"closed {sid[:8]}: processes left={len(gone)} tmux left={still} freed~{ram}MB was_busy={bool(entry.get('was_busy'))}")
+    log(cfg, f"closed {sid[:8]}: processes left={len(gone)} tmux left={still} tabs pending={len(tab_pending)} freed~{ram}MB was_busy={bool(entry.get('was_busy'))}")
     return {"id": sid, "ram_mb": ram, "was_busy": bool(entry.get("was_busy")), "bounds": entry["bounds"], "window": win and win["window"],
-            "left_processes": len(gone), "tmux_left": still}
+            "left_processes": len(gone), "tmux_left": still, "tab_pending": tab_pending}
 
 
 # ---------- reopen ----------
+
+def detached_open(cfg, mac, e):
+    """Start the conversation in a new tmux session with no window (iTerm not answering). Returns its name."""
+    name = f"claude-retry-sp-{os.getpid()}-{int(mac.now() * 1000)}"
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    r = mac.tmux("new-session", "-d", "-s", name, "-c", e["cwd"], f"{shlex.quote(shell)} -ic {shlex.quote(reopen_cmd(cfg, e))}")
+    if r.returncode != 0:
+        log(cfg, f"reopen {e['id'][:8]}: tmux new-session failed: {r.stderr.strip()[:200]}")
+        raise Refused("tmux_failed:" + r.stderr.strip()[:200])
+    return name
+
 
 def reopen_cmd(cfg, e):
     q = shlex.quote
@@ -950,18 +1041,28 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=150, entry=Non
     bline = f"set bounds of w to {{{b[0]}, {b[1]}, {b[2]}, {b[3]}}}" if b else ""
     progress("opening")
     t0 = mac.now()
-    front = mac.front_app() if cfg.get("keep_focus", True) else None
-    r = mac.osa(NEW_WINDOW_OSA.format(bounds=bline, cmd=as_str(reopen_cmd(cfg, e))), 170)  # iTerm can take minutes on a loaded Mac
-    # A new iTerm window brings iTerm to the front; give the focus back to the app the user (or another
-    # automation) was in, so a reopen from the phone does not take keystrokes away from it.
-    if front and front != ITERM_ID:
-        mac.sleep(0.3)
-        mac.activate(front)
-    if r.returncode != 0:
-        log(cfg, f"reopen {sid[:8]}: iTerm did not open the window after {round(mac.now() - t0)}s: {r.stderr.strip()[:200]}")
-        raise Refused("iterm_failed:" + r.stderr.strip()[:200])
-    wid, _, tty = r.stdout.strip().partition("|")
-    log(cfg, f"reopen {sid[:8]} {e.get('name')!r} -> window {wid} {tty}")
+    wid, tty, detached = "", "", None
+    if not iterm_is_down(mac) and mac.osa('tell application "iTerm" to count windows', 15).returncode != 0:
+        mark_iterm_down(cfg, mac, "no answer to a window count")
+    if not iterm_is_down(mac):
+        front = mac.front_app() if cfg.get("keep_focus", True) else None
+        r = mac.osa(NEW_WINDOW_OSA.format(bounds=bline, cmd=as_str(reopen_cmd(cfg, e))), 170)  # iTerm can take minutes on a loaded Mac
+        # A new iTerm window brings iTerm to the front; give the focus back to the app the user (or another
+        # automation) was in, so a reopen from the phone does not take keystrokes away from it.
+        if front and front != ITERM_ID:
+            mac.sleep(0.3)
+            mac.activate(front)
+        if r.returncode != 0:
+            log(cfg, f"reopen {sid[:8]}: iTerm did not open the window after {round(mac.now() - t0)}s: {r.stderr.strip()[:200]}")
+            mark_iterm_down(cfg, mac, r.stderr)
+        else:
+            wid, _, tty = r.stdout.strip().partition("|")
+            log(cfg, f"reopen {sid[:8]} {e.get('name')!r} -> window {wid} {tty}")
+    if not wid:
+        # iTerm does not answer: start the session in a tmux session with no window, Remote Control on as always.
+        # It is reachable from the phone; the sweep keeps it (a live Claude is inside).
+        detached = detached_open(cfg, mac, e)
+        log(cfg, f"reopen {sid[:8]} {e.get('name')!r}: iTerm not answering, started in tmux {detached} without a window")
     found = None
     deadline = mac.now() + wait_s  # real time, not a count of passes: on a loaded Mac each pass takes many seconds
     while True:
@@ -971,30 +1072,115 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=150, entry=Non
             break
         if mac.now() >= deadline:
             break
-    got = window_bounds(mac, wid) if wid.isdigit() else None
+    got = window_bounds(mac, wid) if wid.isdigit() and not iterm_is_down(mac) else None
     if b and got and got != b:  # the window can move when the program starts; put it back once
         mac.osa(f'tell application "iTerm" to set bounds of (first window whose id is {int(wid)}) to {{{b[0]}, {b[1]}, {b[2]}, {b[3]}}}')
         got = window_bounds(mac, wid)
     if not found:
         # Undo the window we opened, so a late start cannot leave a second Claude on the same conversation
         # when the user presses Reopen again: kill the tmux session attached to its tab, then close the tab.
+        if detached:
+            mac.tmux("kill-session", "-t", f"={detached}")
         for l in mac.tmux("list-clients", "-F", "#{client_tty}|#{session_name}").stdout.splitlines():
             ctty, _, tsess = l.partition("|")
-            if ctty == tty and tsess:
+            if tty and ctty == tty and tsess:
                 mac.tmux("kill-session", "-t", f"={tsess}")
         mac.sleep(1)
-        mac.osa(CLOSE_TTY_OSA.format(tty=as_str(tty)))
+        if tty and not close_tab(cfg, mac, tty):
+            note_tab(cfg, mac, tty, "gone-after-failed-reopen")
         log(cfg, f"reopen {sid[:8]}: no live session with this id after {wait_s}s; window closed, kept in the closed list")
         raise Refused("did_not_start")
     save_closed(cfg, [x for x in load_closed(cfg) if x["id"] != sid])
+    if tty:
+        note_tab(cfg, mac, tty, found["tmux"])
     secs = round(mac.now() - t0)
-    log(cfg, f"reopened {sid[:8]} in {secs}s rc={found['rc']} bounds saved={b} now={got}")
+    log(cfg, f"reopened {sid[:8]} in {secs}s rc={found['rc']} bounds saved={b} now={got} "
+             f"{'tmux ' + detached + ' (no window)' if detached else 'window ' + wid}")
     resumed = None
     if e.get("was_busy") and cfg.get("resume_message"):
         progress("resuming")
         resumed = resume_when_ready(cfg, mac, sid, cfg["resume_message"])
-    return {"id": sid, "window": wid, "bounds_saved": b, "bounds_now": got, "rc": found["rc"], "seconds": secs,
+    return {"id": sid, "window": wid or None, "detached": detached, "bounds_saved": b, "bounds_now": got, "rc": found["rc"], "seconds": secs,
             "pid": found["pid"], "tmux": found["tmux"], "resumed": resumed}
+
+
+# ---------- sweep: tmux sessions with no Claude, tabs with no tmux ----------
+
+SHELLS = {"zsh", "bash", "sh", "fish", "login", "dash"}
+SWEEP_EMPTY_S = 120     # a tmux session must look empty for this long (Claude may be between two auto-retry launches)
+TAB_MAX_AGE_S = 86400
+
+
+def claude_inside(procs, root):
+    """A Claude (or its auto-retry launcher) anywhere under the pane process, not only a direct child."""
+    return any("claude" in procs[p][2] for p in tree(procs, root))
+
+
+def sweep(cfg, mac, seen):
+    """Close what was left behind. `seen` ({tmux name: time first seen empty}) lives between calls.
+    1. a tmux session `claude-retry-*` with no Claude under any of its panes (every descendant is looked at) and no
+       live session file, empty for SWEEP_EMPTY_S: killed. Never one with a Claude alive.
+    2. an iTerm tab this tool knows (tabs.json, or a client of a claude-retry-* tmux) whose tmux session is gone and
+       whose terminal has only an idle shell left: closed. Tabs of other things are never touched."""
+    if not LOCK.acquire(blocking=False):
+        return
+    try:
+        now = mac.now()
+        live = [n for n in mac.tmux("list-sessions", "-F", "#{session_name}").stdout.split()]
+        retry = [n for n in live if n.startswith("claude-retry-")]
+        for l in mac.tmux("list-clients", "-a", "-F", "#{client_tty}|#{session_name}").stdout.splitlines():
+            ctty, _, tsess = l.partition("|")
+            if ctty and tsess.startswith("claude-retry-"):
+                note_tab(cfg, mac, ctty, tsess)
+        if retry:
+            procs = mac.procs()
+            roots = {}
+            for l in mac.tmux("list-panes", "-a", "-F", "#{session_name}|#{pane_pid}").stdout.splitlines():
+                n, _, pid = l.partition("|")
+                if pid.isdigit():
+                    roots.setdefault(n, []).append(int(pid))
+            owned = {(d.get("tmux") or "").split(":", 1)[0] for d in session_files(cfg)
+                     if isinstance(d.get("pid"), int) and mac.alive(d["pid"])}
+            for n in retry:
+                if n in owned or any(claude_inside(procs, r) for r in roots.get(n, [])):
+                    seen.pop(n, None)
+                    continue
+                first = seen.setdefault(n, now)
+                if now - first >= SWEEP_EMPTY_S:
+                    mac.tmux("kill-session", "-t", f"={n}")
+                    seen.pop(n, None)
+                    gone = n not in mac.tmux("list-sessions", "-F", "#{session_name}").stdout.split()
+                    log(cfg, f"sweep: tmux {n} had no Claude for {round(now - first)}s; killed={gone}")
+                    if gone:
+                        live.remove(n)
+        for n in list(seen):
+            if n not in live:
+                seen.pop(n, None)
+        for t in load_tabs(cfg):
+            if t["tmux"] in live:
+                continue
+            if now - float(t.get("since") or now) > TAB_MAX_AGE_S:
+                drop_tab(cfg, t["tty"])
+                log(cfg, f"sweep: tab {t['tty']} (tmux {t['tmux']}) dropped after {TAB_MAX_AGE_S // 3600} h")
+                continue
+            left = [c for c in mac.tty_procs(t["tty"]) if c not in SHELLS]
+            if left:
+                continue                     # something still runs in it: not ours to close
+            if close_tab(cfg, mac, t["tty"]):
+                drop_tab(cfg, t["tty"])
+                log(cfg, f"sweep: iTerm tab {t['tty']} closed (its tmux {t['tmux']} is gone)")
+    finally:
+        LOCK.release()
+
+
+def sweep_loop(cfg, mac, every=60):
+    seen = {}
+    while True:
+        time.sleep(every)       # real time: a fake Mac's sleep returns at once
+        try:
+            sweep(cfg, mac, seen)
+        except Exception as e:  # noqa: BLE001 - a failed sweep must never take the server down
+            log(cfg, f"sweep failed: {type(e).__name__}: {e}")
 
 
 # ---------- all at once ----------
@@ -1887,7 +2073,8 @@ def check_request(cfg, method, headers, tok):
 
 
 class Jobs:
-    def __init__(self):
+    def __init__(self, cfg=None):
+        self.cfg = cfg
         self.lock = threading.Lock()
         self.job = None
 
@@ -1921,6 +2108,8 @@ class Jobs:
             except Exception as e:  # noqa: BLE001 - report anything to the page
                 job["state"], job["msg"] = "error", f"{type(e).__name__}: {e}"[:300]
             job["ended"] = time.time()
+            if self.cfg and job["state"] != "ok":
+                log(self.cfg, f"{action} {str(sid)[:8]} {job['state']}: {job['msg']}")
         threading.Thread(target=go, daemon=True).start()
         return True
 
@@ -1936,11 +2125,12 @@ def serve(cfg, mac=None):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     mac = mac or Mac(cfg)
     tok = token(cfg)
-    jobs = Jobs()
+    jobs = Jobs(cfg)
     loadlog = LoadLog(cfg["load_log"])
     updater = Updater(cfg)
     allidx = AllIndex(cfg)
     allidx.refresh_soon()
+    threading.Thread(target=sweep_loop, args=(cfg, mac), daemon=True).start()
 
     class H(BaseHTTPRequestHandler):
         server_version = "session-park"
