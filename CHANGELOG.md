@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.2 - 2026-12-15
+
+- Reopen no longer times out on a heavily loaded Mac. Cause (seen at load ~140): the AppleScript call to iTerm was cut at 60 s by session-park, and AppleScript itself gives up on iTerm at 120 s ("AppleEvent timed out -1712"); the wait for the session to come back counted passes, not seconds, so it ran past its 90 s. Now the new-window call runs under a 160 s limit, the wait is a 150 s deadline in real time, and a failed iTerm call is written to the log.
+
 ## 0.12.1 - 2026-12-13
 
 - The lightbulb box keeps the field for a new idea under the list (no separate box): each idea has its own Send, which opens an optional note and Send to session; below the list, New idea and Save idea as before.

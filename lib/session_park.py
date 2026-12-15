@@ -16,7 +16,7 @@ LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 SEEN_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.12.1"
+VERSION = "0.12.2"
 
 DEFAULTS = {
     "port": 4392,
@@ -678,13 +678,17 @@ CLOSE_TTY_OSA = '''tell application "iTerm"
   return "none"
 end tell'''
 
-NEW_WINDOW_OSA = '''tell application "iTerm"
+# AppleScript gives up on an app after 120 s by default; a Mac under heavy load can take longer than that to
+# answer iTerm, so the window is created under a longer limit (the osascript process gets a little more).
+NEW_WINDOW_OSA = '''with timeout of 160 seconds
+tell application "iTerm"
   set w to (create window with default profile)
   set s to current session of w
   {bounds}
   tell s to write text {cmd}
   return (id of w as text) & "|" & (tty of s)
-end tell'''
+end tell
+end timeout'''
 
 
 def parse_bounds(text):
@@ -916,7 +920,7 @@ def running_ids(cfg, mac):
     return {d.get("sessionId") for d in session_files(cfg) if isinstance(d.get("pid"), int) and mac.alive(d["pid"])}
 
 
-def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90, entry=None):
+def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=150, entry=None):
     """Reopen a closed session, or (entry given) resume any conversation in a new window the same way."""
     items = load_closed(cfg)
     e = entry or next((x for x in items if x["id"] == sid), None)
@@ -941,21 +945,25 @@ def reopen_session(cfg, mac, sid, progress=lambda m: None, wait_s=90, entry=None
     progress("opening")
     t0 = mac.now()
     front = mac.front_app() if cfg.get("keep_focus", True) else None
-    r = mac.osa(NEW_WINDOW_OSA.format(bounds=bline, cmd=as_str(reopen_cmd(cfg, e))), 60)  # iTerm can take 20 s+ on a loaded Mac
+    r = mac.osa(NEW_WINDOW_OSA.format(bounds=bline, cmd=as_str(reopen_cmd(cfg, e))), 170)  # iTerm can take minutes on a loaded Mac
     # A new iTerm window brings iTerm to the front; give the focus back to the app the user (or another
     # automation) was in, so a reopen from the phone does not take keystrokes away from it.
     if front and front != ITERM_ID:
         mac.sleep(0.3)
         mac.activate(front)
     if r.returncode != 0:
+        log(cfg, f"reopen {sid[:8]}: iTerm did not open the window after {round(mac.now() - t0)}s: {r.stderr.strip()[:200]}")
         raise Refused("iterm_failed:" + r.stderr.strip()[:200])
     wid, _, tty = r.stdout.strip().partition("|")
     log(cfg, f"reopen {sid[:8]} {e.get('name')!r} -> window {wid} {tty}")
     found = None
-    for _ in range(int(wait_s)):
+    deadline = mac.now() + wait_s  # real time, not a count of passes: on a loaded Mac each pass takes many seconds
+    while True:
         mac.sleep(1)
         found = next((s for s in open_sessions(cfg, mac) if s["id"] == sid), None)
         if found and (found["rc"] or "--remote-control" not in cfg["reopen_cmd"]):
+            break
+        if mac.now() >= deadline:
             break
     got = window_bounds(mac, wid) if wid.isdigit() else None
     if b and got and got != b:  # the window can move when the program starts; put it back once
