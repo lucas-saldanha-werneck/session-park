@@ -1176,7 +1176,7 @@ def sweep(cfg, mac, seen):
 def sweep_loop(cfg, mac, every=60):
     seen = {}
     while True:
-        mac.sleep(every)
+        time.sleep(every)       # real time: a fake Mac's sleep returns at once
         try:
             sweep(cfg, mac, seen)
         except Exception as e:  # noqa: BLE001 - a failed sweep must never take the server down
