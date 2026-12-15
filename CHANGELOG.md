@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 - 2026-12-15
+
+- Close and Reopen work while iTerm does not answer (a heavily loaded Mac). Close no longer refuses with `iterm_no_answer`: it stops Claude and kills the tmux session as before, checks the tmux session is really gone (up to 3 tries), and leaves the iTerm tab in `tabs.json` to be closed later. Reopen checks iTerm first (a 15 s window count); if iTerm does not answer it starts the conversation in a new detached tmux session (`claude-retry-sp-*`, Remote Control on, same command as the normal path), so it can be used from the phone, and the result has `window: null` and `detached`. After an iTerm failure, iTerm is skipped for 90 s so a Close all does not wait 20 s per session. Known limit: when iTerm comes back it does not attach a window to that tmux session; attach it by hand with `tmux attach -t <name>`.
+- New sweep in the server, every 60 s: kills a `claude-retry-*` tmux session that has had no Claude under any of its panes (grandchildren included, the auto-retry launcher counts as Claude) and no live session file for 2 minutes; closes an iTerm tab that Session Park knows (opened or closed by it, or a client of a `claude-retry-*` tmux) when its tmux session is gone and only an idle shell is left on its terminal. Tabs it cannot close because iTerm is silent are retried; a record older than 24 h is dropped. Every kill and every closed tab is in the log.
+- Refusals and failures of Close, Reopen and the other jobs are now written to the log (before, a refusal left no trace).
+- Fix: `background check failed: UnicodeDecodeError` (a command output cut in the middle of a UTF-8 character); command output is now decoded with replacement.
+
 ## 0.13.0 - 2026-12-15
 
 - Test sessions and subsessions hide on their own. A session whose folder is under a temporary folder (`/tmp`, `/var/folders`), has a `scratchpad`, `_wip` or `_linux-test` folder in its path, or is a subsession (its transcript starts with Code Mode's `repl-mode` entry) is left out of Suggested, Open, Closed and the All tab. A "N hidden" button under the lists shows them (tap again to hide); the All tab's "show robots" box became "show hidden" and counts them too. New settings `hide_cwd` (folder patterns; `[]` turns it off) and `hide_subsessions`. `/api/state` leaves them out and returns a `hidden` count; `/api/state?hidden=1` returns everything, each marked with `hide`.

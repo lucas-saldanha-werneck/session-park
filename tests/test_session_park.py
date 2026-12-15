@@ -17,6 +17,7 @@ class FakeMac:
     def __init__(self, cfg):
         self.cfg = cfg
         self.alive_pids = {100, 150, 200, 201}
+        sp.ITERM["down_until"] = 0.0
         self.sessions = {"t1"}
         self.windows = {"7": {"tty": "/dev/ttys005", "bounds": [10, 20, 600, 500]}}
         self.calls = []
@@ -48,8 +49,16 @@ class FakeMac:
             return cp("")
         return cp("")
 
+    def tty_procs(self, tty):
+        return getattr(self, "tty_commands", {}).get(tty, ["zsh"])
+
     def tmux(self, *args):
         self.calls.append(("tmux",) + args)
+        if args[0] == "new-session":
+            self.sessions.add(args[3])
+            if self.on_open:
+                self.on_open()
+            return cp()
         if args[0] == "list-sessions":
             return cp("\n".join(sorted(self.sessions)))
         if args[0] == "list-panes":
@@ -243,14 +252,18 @@ class TestClose(Base):
         self.assertFalse([c for c in self.mac.calls if c[0] in ("kill",) or c[:2] == ("tmux", "kill-session")])
         self.assertEqual(sp.load_closed(self.cfg), [])
 
-    def test_iterm_not_answering_stops_before_anything(self):
+    def test_iterm_not_answering_still_closes_through_tmux(self):
         real = self.mac.osa
-        self.mac.osa = lambda script, timeout=20: cp("", 1, "AppleEvent timed out (-1712)") if "tty of s is" in script else real(script)
-        with self.assertRaises(sp.Refused) as e:
-            sp.close_session(self.cfg, self.mac, SID)
-        self.assertEqual(str(e.exception), "iterm_no_answer")
-        self.assertFalse([c for c in self.mac.calls if c[0] == "kill" or c[:2] == ("tmux", "kill-session")])
-        self.assertEqual(sp.load_closed(self.cfg), [])
+        self.mac.osa = lambda script, timeout=20: cp("", 1, "AppleEvent timed out (-1712)") if "tty of s is" in script or "close s" in script else real(script)
+        res = sp.close_session(self.cfg, self.mac, SID)
+        self.assertFalse(res["tmux_left"])
+        self.assertEqual(res["left_processes"], 0)
+        self.assertEqual(res["tab_pending"], ["/dev/ttys005"])
+        self.assertEqual(sp.load_closed(self.cfg)[0]["id"], SID)
+        self.assertEqual([t["tty"] for t in sp.load_tabs(self.cfg)], ["/dev/ttys005"])   # kept for the sweep
+        log = open(os.path.join(self.cfg["state_dir"], "session-park.log")).read()
+        self.assertIn("iTerm did not answer; closing through tmux", log)
+        self.assertIn("not closed (iTerm not answering)", log)
 
     def test_protected_is_refused(self):
         self.cfg["protect"] = ["Proj"]
@@ -297,6 +310,110 @@ class TestReopen(Base):
 
     def test_applescript_string_escape(self):
         self.assertEqual(sp.as_str('a"b\\c'), '"a\\"b\\\\c"')
+
+
+class TestNoIterm(Base):
+    def down(self):
+        real = self.mac.osa
+        self.mac.osa = lambda script, timeout=20: cp("", 1, "AppleEvent timed out (-1712)") if "iTerm" in script else real(script, timeout)
+
+    def test_reopen_without_iterm_starts_a_detached_tmux(self):
+        sp.close_session(self.cfg, self.mac, SID)
+        self.down()
+        def started():
+            self.write_session(300, SID, "idle", "claude-retry-sp-x:@1.%1")
+            self.mac.alive_pids.add(300)
+            self.mac.sessions.add("claude-retry-sp-x")
+        self.mac.on_open = started
+        res = sp.reopen_session(self.cfg, self.mac, SID, wait_s=5)
+        self.assertIsNone(res["window"])
+        self.assertTrue(res["detached"].startswith("claude-retry-sp-"))
+        new = [c for c in self.mac.calls if c[:2] == ("tmux", "new-session")][0]
+        self.assertIn("--remote-control", new[-1])
+        self.assertFalse([c for c in self.mac.calls if c[0] == "osa" and "create window" in c[1]])
+        self.assertEqual(sp.load_closed(self.cfg), [])
+        self.assertIn("without a window", open(os.path.join(self.cfg["state_dir"], "session-park.log")).read())
+
+    def test_reopen_detached_that_does_not_start_is_undone(self):
+        sp.close_session(self.cfg, self.mac, SID)
+        self.mac.sessions = set()
+        self.mac.on_open = None
+        self.down()
+        with self.assertRaises(sp.Refused):
+            sp.reopen_session(self.cfg, self.mac, SID, wait_s=3)
+        self.assertEqual(self.mac.sessions, set())
+        self.assertEqual(sp.load_closed(self.cfg)[0]["id"], SID)
+
+
+class TestSweep(Base):
+    def setUp(self):
+        super().setUp()
+        self.mac.sessions = {"claude-retry-1-1", "claude-retry-2-2", "mine"}
+        self.mac.procs = lambda: {10: (1, 1, "zsh -c claude"), 11: (10, 1, "node launcher"), 12: (11, 1, "claude --x"),
+                                  20: (1, 1, "zsh")}
+        real = self.mac.tmux
+        def tmux(*a):
+            if a[0] == "list-panes" and a[1] == "-a":
+                return cp("claude-retry-1-1|10\nclaude-retry-2-2|20\nmine|20\n")
+            if a[0] == "list-clients" and a[1] == "-a":
+                return cp("/dev/ttys050|claude-retry-2-2\n/dev/ttys051|mine\n")
+            return real(*a)
+        self.mac.tmux = tmux
+        self.mac.alive_pids = {10, 11, 12, 20}
+        os.unlink(os.path.join(self.cfg["claude_dir"], "sessions", "200.json"))
+
+    def log(self):
+        return open(os.path.join(self.cfg["state_dir"], "session-park.log")).read()
+
+    def test_kills_only_empty_retry_sessions_after_a_grace(self):
+        seen = {}
+        sp.sweep(self.cfg, self.mac, seen)
+        self.assertEqual(self.mac.sessions, {"claude-retry-1-1", "claude-retry-2-2", "mine"})   # first sight: wait
+        self.mac.t += sp.SWEEP_EMPTY_S + 1
+        sp.sweep(self.cfg, self.mac, seen)
+        # 1-1 has Claude as a grandchild of the pane; "mine" is not a claude-retry name; only 2-2 goes
+        self.assertEqual(self.mac.sessions, {"claude-retry-1-1", "mine"})
+        self.assertIn("sweep: tmux claude-retry-2-2 had no Claude", self.log())
+
+    def test_a_session_file_with_a_live_pid_keeps_it(self):
+        self.write_session(20, SID, "idle", "claude-retry-2-2:@1.%1")
+        seen = {}
+        sp.sweep(self.cfg, self.mac, seen)
+        self.mac.t += 500
+        sp.sweep(self.cfg, self.mac, seen)
+        self.assertIn("claude-retry-2-2", self.mac.sessions)
+
+    def test_closes_tab_of_a_gone_tmux_but_not_a_busy_one(self):
+        sp.note_tab(self.cfg, self.mac, "/dev/ttys060", "claude-retry-gone")
+        sp.note_tab(self.cfg, self.mac, "/dev/ttys061", "claude-retry-gone2")
+        self.mac.windows["8"] = {"tty": "/dev/ttys060", "bounds": [0, 0, 1, 1]}
+        self.mac.tty_commands = {"/dev/ttys061": ["zsh", "vim"]}
+        sp.sweep(self.cfg, self.mac, {})
+        ttys = [t["tty"] for t in sp.load_tabs(self.cfg)]
+        self.assertNotIn("8", self.mac.windows)
+        self.assertNotIn("/dev/ttys060", ttys)
+        self.assertIn("/dev/ttys061", ttys)    # vim runs there: left alone
+        self.assertIn("/dev/ttys050", ttys)    # its tmux 2-2 still exists
+        self.assertNotIn("/dev/ttys051", ttys)  # not a claude-retry tmux
+        self.assertIn("iTerm tab /dev/ttys060 closed", self.log())
+
+    def test_pending_tab_is_retried_when_iterm_answers_again(self):
+        sp.note_tab(self.cfg, self.mac, "/dev/ttys060", "claude-retry-gone")
+        real = self.mac.osa
+        self.mac.osa = lambda script, timeout=20: cp("", 1, "timed out")
+        sp.sweep(self.cfg, self.mac, {})
+        self.assertIn("/dev/ttys060", [t["tty"] for t in sp.load_tabs(self.cfg)])
+        self.mac.osa = real
+        self.mac.t += sp.ITERM_DOWN_S + 1
+        sp.sweep(self.cfg, self.mac, {})
+        self.assertNotIn("/dev/ttys060", [t["tty"] for t in sp.load_tabs(self.cfg)])
+
+
+class TestRun(unittest.TestCase):
+    def test_bytes_that_are_not_utf8_do_not_raise(self):
+        r = sp.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'a\\xc3 b')"])
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("a", r.stdout)
 
 
 class TestRequestChecks(Base):
@@ -505,11 +622,11 @@ class TestBulkAndResume(Base):
         res = sp.close_all(self.cfg, self.mac, "all", [SID], progress=lambda m: True)
         self.assertEqual((res["closed"], res["failed"][0]["error"]), ([], "stopped"))
 
-    def test_close_all_stops_when_iterm_does_not_answer(self):
+    def test_close_all_goes_on_when_iterm_does_not_answer(self):
         self.mac.osa = lambda script, timeout=20: cp("", 1, "no answer")
         res = sp.close_all(self.cfg, self.mac, "all", [SID])
-        self.assertEqual(res["failed"][0]["error"], "iterm_no_answer")
-        self.assertEqual(sp.load_closed(self.cfg), [])
+        self.assertEqual((res["failed"], [d["id"] for d in res["closed"]]), ([], [SID]))
+        self.assertEqual(sp.load_closed(self.cfg)[0]["id"], SID)
 
     def test_single_close_has_no_batch(self):
         sp.close_session(self.cfg, self.mac, SID)
