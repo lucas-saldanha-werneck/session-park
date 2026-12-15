@@ -106,7 +106,8 @@ class Base(unittest.TestCase):
         with open(cfgfile, "w") as f:
             json.dump({"claude_dir": os.path.join(self.tmp, "claude"), "state_dir": os.path.join(self.tmp, "state"),
                        "allowed_hosts": ["sessions.example.com"], "access_emails": ["me@example.com"],
-                       "port": 0, "load_log": os.path.join(self.tmp, "no-log.jsonl")}, f)
+                       "port": 0, "load_log": os.path.join(self.tmp, "no-log.jsonl"),
+                       "hide_cwd": []}, f)
         self.cfg = sp.load_config(cfgfile)
         os.makedirs(os.path.join(self.cfg["claude_dir"], "sessions"))
         self.write_session(200, SID, "idle", "t1:@1.%1")
@@ -137,6 +138,57 @@ class TestList(Base):
         self.assertTrue(sp.open_sessions(self.cfg, self.mac)[0]["protected"])
         self.cfg["protect"] = [SID[:8]]
         self.assertTrue(sp.open_sessions(self.cfg, self.mac)[0]["protected"])
+
+
+class TestHide(Base):
+    PATS = ["/tmp", "/private/tmp", "scratchpad", "_wip", "_linux-test", "x-*"]
+
+    def test_patterns(self):
+        h = lambda c: sp.cwd_hidden(c, self.PATS)  # noqa: E731
+        self.assertTrue(h("/tmp"))
+        self.assertTrue(h("/private/tmp/claude-1/s/a/scratchpad/t"))
+        self.assertTrue(h("/home/me/Tools/_wip/idea-1"))
+        self.assertTrue(h("/home/me/_linux-test"))
+        self.assertTrue(h("/home/me/x-demo/app"))
+        self.assertFalse(h("/tmpfoo/app"))              # a "/" pattern is a folder, not a text prefix
+        self.assertFalse(h("/home/me/wip/app"))         # a name must match a whole path segment
+        self.assertFalse(h("/home/me/Projects/app"))
+        self.assertFalse(h(""))
+        self.assertFalse(sp.cwd_hidden("/tmp/a", []))
+
+    def make_sub(self, sid):
+        d = os.path.join(self.cfg["claude_dir"], "projects", "-p")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, sid + ".jsonl"), "w") as f:
+            f.write(json.dumps({"type": "custom-title", "customTitle": "x · sub-a", "sessionId": sid}) + "\n")
+            f.write(json.dumps({"type": "repl-mode", "replMode": True, "sessionId": sid}) + "\n")
+
+    def test_state_hides_and_counts(self):
+        self.cfg["hide_cwd"] = self.PATS
+        self.write_session(200, SID, "idle", "t1:@1.%1", cwd="/home/me/open-app")   # the temp dir may itself be /tmp
+        sp.REPL_CACHE.clear()
+        self.make_sub(SID2)
+        sp.save_closed(self.cfg, [{"id": SID2, "name": "sub-a", "cwd": "/home/me/app", "closed_at": 1},
+                                  {"id": "c" * 8 + SID[8:], "name": "t", "cwd": "/private/tmp/x", "closed_at": 2},
+                                  {"id": "d" * 8 + SID[8:], "name": "keep", "cwd": "/home/me/app", "closed_at": 3}])
+        st = sp.state(self.cfg, self.mac, show_hidden=False)
+        self.assertEqual([c["name"] for c in st["closed"]], ["keep"])
+        self.assertEqual(st["hidden"]["closed"], 2)
+        self.assertEqual(st["hidden"]["total"], 2)
+        self.assertEqual([o["id"] for o in st["open"]], [SID])      # a normal open session stays
+        full = sp.state(self.cfg, self.mac, show_hidden=True)
+        self.assertEqual({c["name"]: c.get("hide") for c in full["closed"]},
+                         {"sub-a": "subsession", "t": "test folder", "keep": None})
+        self.cfg["hide_subsessions"] = False
+        sp.REPL_CACHE.clear()
+        self.assertEqual(len(sp.state(self.cfg, self.mac, show_hidden=False)["closed"]), 2)
+
+    def test_open_test_folder_hidden(self):
+        self.cfg["hide_cwd"] = self.PATS
+        self.write_session(200, SID, "idle", "t1:@1.%1", cwd="/private/tmp/claude-501/s/1/scratchpad/conversas")
+        st = sp.state(self.cfg, self.mac, show_hidden=False)
+        self.assertEqual((st["open"], st["hidden"]["open"], st["hidden"]["total"]), ([], 1, 1))
+
 
 
 class TestEndedOutside(Base):
@@ -604,7 +656,7 @@ class TestAll(unittest.TestCase):
         self.root = os.path.join(self.tmp, "Work Projects")
         self.cfg = sp.load_config(os.path.join(self.tmp, "none.json"))
         self.cfg.update(claude_dir=os.path.join(self.tmp, "claude"), state_dir=os.path.join(self.tmp, "state"),
-                        all_root=self.root, robot_prompts=["Say only:"], auto_prompts=["resuming:"])
+                        all_root=self.root, robot_prompts=["Say only:"], auto_prompts=["resuming:"], hide_cwd=[])
         self.pdir = os.path.join(self.cfg["claude_dir"], "projects", sp.project_dir_name(self.root + "/app"))
         os.makedirs(self.pdir)
 
@@ -657,6 +709,25 @@ class TestAll(unittest.TestCase):
             f.write(json.dumps(self.user("one more")) + "\n")
         idx2.refresh()
         self.assertEqual({i["id"]: i for i in idx2.query()["items"]}[SID]["prompts"], 3)
+
+    def test_hidden_folders_and_subsessions(self):
+        self.cfg["hide_cwd"] = ["scratchpad", "/var/junk"]
+        self.write(SID, [self.user("normal work")])
+        self.write(SID2, [self.user("tmp thing", cwd=self.root + "/scratchpad/t")])
+        self.write("cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee", [{"type": "repl-mode", "replMode": True}, self.user("sub work")])
+        idx = sp.AllIndex(self.cfg)
+        idx.refresh()
+        d = idx.query()
+        self.assertEqual((d["total"], d["hidden_robots"]), (1, 2))
+        self.assertEqual(sorted(i["robot"] for i in idx.query(robots=True)["items"] if i["robot"]),
+                         ["subsession", "test folder"])
+        self.cfg["hide_subsessions"] = False
+        self.assertEqual(idx.query()["total"], 2)
+        # a row indexed before 0.13.0 has no "repl": read from the transcript when first asked
+        for r in idx.rows.values():
+            r.pop("repl", None)
+        self.cfg["hide_subsessions"] = True
+        self.assertEqual(idx.query()["hidden_robots"], 2)
 
     def test_open_and_running_marks(self):
         self.write(SID, [self.user("hello")])
