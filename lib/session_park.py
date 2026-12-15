@@ -8,7 +8,7 @@ Control (the user's `claude` command creates the tmux session, as when they open
 
 Python 3.9+ standard library only (macOS ships 3.9 as /usr/bin/python3).
 """
-import glob, json, math, os, re, secrets, shlex, signal, subprocess, sys, tempfile, threading, time, urllib.parse
+import fnmatch, glob, json, math, os, re, secrets, shlex, signal, subprocess, sys, tempfile, threading, time, urllib.parse
 
 HOME = os.path.expanduser("~")
 # One writer at a time for the state and config files and for keys typed into a pane (the server is threaded).
@@ -16,7 +16,7 @@ LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 SEEN_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.12.2"
+VERSION = "0.13.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -58,6 +58,12 @@ DEFAULTS = {
     "bg_ignore": ["lavish-axi poll"],
     # Conversations whose first typed prompt starts with one of these are robots (tests, pipelines).
     "robot_prompts": [],
+    # Hidden from the lists (and counted as "N hidden", one tap shows them): sessions whose folder matches one of
+    # these. A pattern starting with "/" is a folder and everything under it; any other is a folder name that may
+    # appear anywhere in the path (* and ? allowed). [] hides nothing.
+    "hide_cwd": ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "scratchpad", "_wip", "_linux-test"],
+    # Subsessions (claude-sub, Code Mode) are hidden the same way. false shows them.
+    "hide_subsessions": True,
     # Prompts typed by automation into a person's session (e.g. an auto-resume hook): never used as the title.
     "auto_prompts": [],
     # Lightbulb button: where an idea for a session's folder is left for the idea-shelf plugin ("" = $IDEA_SHELF_INBOX,
@@ -1133,7 +1139,9 @@ def adopt(cfg, mac, sid):
     return e
 
 
-def state(cfg, mac):
+def state(cfg, mac, show_hidden=True):
+    """The three lists. show_hidden=False leaves out test-folder and subsession entries and counts them in "hidden";
+    True keeps them, each marked with "hide" (the reason)."""
     opened = open_sessions(cfg, mac)
     try:
         note_ended(cfg, mac, opened)
@@ -1154,10 +1162,30 @@ def state(cfg, mac):
                 "rc_url": s["rc_url"]}
                for s in opened if s["status"] == "idle" and not s["protected"] and s["last"] and now - s["last"] >= limit]
     suggest.sort(key=lambda s: -s["idle_s"])
-    return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": suggest,
-            "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected", "bg")} for s in opened],
-            "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy", "batch", "ended")} for c in closed],
-            "last_batch": len(last_batch(closed))}
+    out = {"suggest": suggest,
+           "open": [{k: s[k] for k in ("id", "name", "cwd", "status", "rc", "rc_url", "last", "protected", "bg")} for s in opened],
+           "closed": [{k: c.get(k) for k in ("id", "name", "cwd", "closed_at", "last", "ram_mb", "was_busy", "batch", "ended")} for c in closed]}
+    reasons = {}
+    for k in ("suggest", "open", "closed"):
+        for x in out[k]:
+            if x["id"] not in reasons:
+                reasons[x["id"]] = hide_reason(cfg, x.get("cwd"), x["id"])
+    hidden = {k: 0 for k in out}
+    for k in out:
+        keep = []
+        for x in out[k]:
+            why = reasons[x["id"]]
+            if why:
+                hidden[k] += 1
+                if show_hidden:
+                    x["hide"] = why
+                    keep.append(x)
+            else:
+                keep.append(x)
+        out[k] = keep
+    hidden["total"] = len({i for i, w in reasons.items() if w})
+    return {"settings": {k: cfg.get(k) for k in SETTINGS}, "suggest": out["suggest"], "open": out["open"],
+            "closed": out["closed"], "hidden": hidden, "last_batch": len(last_batch(closed))}
 
 
 # ---------- Mac load (CPU, memory, swap) ----------
@@ -1386,8 +1414,65 @@ def index_file(path, old=None):
             start += cut
             f.seek(start)
     row.update(cwd=cwd, entrypoint=entry, sidechain=side, first=first[:300], typed=typed, title=title, agent=agent,
-               last=last_ts, prompts=prompts, offset=start)
+               last=last_ts, prompts=prompts, offset=start, repl=head_repl(path))
     return row
+
+
+def cwd_hidden(cwd, patterns):
+    """True when `cwd` is under a "/path" pattern or has a path segment matching a name pattern."""
+    cwd = (cwd or "").rstrip("/")
+    segs = [x for x in cwd.split("/") if x]
+    for pat in patterns or []:
+        if not isinstance(pat, str) or not pat.strip():
+            continue
+        pat = pat.strip().rstrip("/")
+        if pat.startswith("/"):
+            if cwd == pat or cwd.startswith(pat + "/"):
+                return True
+        elif any(fnmatch.fnmatchcase(x, pat) for x in segs):
+            return True
+    return False
+
+
+def head_repl(path):
+    """True when the transcript starts with Code Mode's "repl-mode" entry, which a subsession (claude-sub) writes."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(HEAD)
+    except OSError:
+        return False
+    for line in head.split(b"\n"):
+        if b'"repl-mode"' in line:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("type") == "repl-mode" and m.get("replMode") is True:
+                return True
+    return False
+
+
+REPL_CACHE = {}
+
+
+def is_subsession(cfg, sid):
+    """Whether session `sid` is a subsession, read once from its transcript (a missing transcript is not cached)."""
+    if sid in REPL_CACHE:
+        return REPL_CACHE[sid]
+    p = transcript_path(cfg, sid) if sid else None
+    if not p:
+        return False
+    REPL_CACHE[sid] = head_repl(p)
+    return REPL_CACHE[sid]
+
+
+def hide_reason(cfg, cwd, sid):
+    """Why a session is hidden by default ("test folder", "subsession") or "" for a normal one."""
+    if cwd_hidden(cwd, cfg.get("hide_cwd")):
+        return "test folder"
+    if cfg.get("hide_subsessions", True) and is_subsession(cfg, sid):
+        return "subsession"
+    return ""
 
 
 def robot_reason(r, cfg=None):
@@ -1403,6 +1488,10 @@ def robot_reason(r, cfg=None):
             return "scheduled (" + name + ")"
     if r.get("sidechain"):
         return "subagent"
+    if cwd_hidden(r.get("cwd"), (cfg or {}).get("hide_cwd")):
+        return "test folder"
+    if (cfg or {}).get("hide_subsessions", True) and r.get("repl"):
+        return "subsession"
     if r.get("prompts", 0) == 0:
         return "no prompt typed"
     return ""
@@ -1528,6 +1617,8 @@ class AllIndex:
             rel = os.path.relpath(r["cwd"], self.root) if r.get("cwd", "").startswith(self.root) else (r.get("cwd") or "?")
             rel = "" if rel == "." else rel
             folders[rel] = folders.get(rel, 0) + 1
+            if "repl" not in r:        # rows indexed before 0.13.0: read once from the transcript head
+                r["repl"] = head_repl(path)
             robot = robot_reason(r, self.cfg)
             if robot and not robots:
                 hidden += 1
@@ -1880,7 +1971,8 @@ def serve(cfg, mac=None):
             if path == "/health":
                 return self.send(200, {"ok": True, "version": VERSION})
             if path == "/api/state":
-                st = state(cfg, mac)
+                qs = urllib.parse.parse_qs(self.path.partition("?")[2])
+                st = state(cfg, mac, (qs.get("hidden") or [""])[0] == "1")
                 st["job"] = jobs.job
                 return self.send(200, st)
             if path == "/api/all":

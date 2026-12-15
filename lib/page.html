@@ -70,6 +70,7 @@ a.m .t::after{content:'\2197';color:var(--mut);font-weight:400;margin-left:6px;f
 @media (prefers-reduced-motion:reduce){.spin::before{animation-duration:2s}}
 .empty{color:var(--mut);font-size:14px;padding:4px 2px}
 #bulk{display:grid;gap:8px;margin-top:26px}
+#hidbar{margin-top:10px}#hidbar .btn{width:100%;padding:11px 14px;background:none;color:var(--mut);border:1px dashed #3a3f48}
 #bulk .btn{width:100%;padding:13px 14px;background:#2b2e34;color:var(--tx)}
 #bulk-st{color:var(--mut);font-size:13px;min-height:18px;text-align:center}
 .badge{display:inline-block;font-size:11.5px;font-weight:600;color:#0b0b0b;background:#fbb315;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:2px}
@@ -163,6 +164,7 @@ body.searching .tabs,body.searching #bulk,body.searching #mac,body.searching #b-
 <div class="sh"><h2 id="h-suggest"></h2><button type="button" class="btn close" id="b-sug" hidden></button></div><ul id="suggest"></ul>
 <h2 id="h-open"></h2><ul id="open"></ul>
 <h2 id="h-closed"></h2><ul id="closed"></ul>
+<div id="hidbar"><button type="button" class="btn" id="b-hid" hidden></button></div>
 <div id="bulk"><button type="button" class="btn" id="b-closeall"></button><button type="button" class="btn" id="b-reopenall"></button>
 <button type="button" class="btn" id="b-update" hidden></button><div id="bulk-st" role="status"></div><button type="button" class="btn close" id="b-stop" hidden></button></div>
 <section id="mac" hidden style="margin-top:26px">
@@ -198,7 +200,7 @@ const S={
   ago:'{t} ago',now:'just now',min:'min',h:'h',d:'d',updated:'updated',offline:'Mac not answering',freed:'Closed. About {n} MB freed.',
   back:'Reopened. Remote Control {rc}.',on:'on',off:'not on yet',suggest:'Suggested to close',nsuggest:'None idle for {n} min or more.',
   idle:'idle for {t}',settings:'Settings',sLbl:'Suggest closing after',sUnit:'min idle',save:'Save',cancel:'Cancel',saved:'Saved.',nFolders:'{n} folders',older:'Older conversations',moreN:'Show more ({n})',tabMain:'Sessions',tabAll:'All',search:'Search title, folder or first prompt',allFolders:'All folders',
-  rootFolder:'(top folder)',showRobots:'show robots',nAll:'{n} conversations',nHidden:'{n} robots hidden',indexing:'indexing {d}/{t}',
+  rootFolder:'(top folder)',showRobots:'show hidden',nAll:'{n} conversations',nHidden:'{n} hidden',hidN:'{n} hidden · show',hidBack:'Hide them again',indexing:'indexing {d}/{t}',
   openQ:'Open "{x}" in a new terminal window?',openBtn:'Open',isOpen:'open',isRunning:'running elsewhere',prompts:'{n} prompts',
   stop:'Stop after this one',check_again:'A newer version came out since the check. Check again.',agentQ:'{x} has an agent working. Stop it anyway?',agentBusy:'Agent working',agentBusyS:'agent working',bgAgent:'agent',bgCmd:'command',bgAgents:'agents',bgCmds:'commands',
   ignL:'Background commands that do not count as working (one per line, part of the command):',closeSug:'Close suggested',closeSugQ:'Close these {n}?',working:'working',
@@ -234,7 +236,7 @@ const S={
   ago:'há {t}',now:'agora',min:'min',h:'h',d:'d',updated:'atualizado',offline:'Mac não responde',freed:'Fechada. Cerca de {n} MB liberados.',
   back:'Religada. Remote Control {rc}.',on:'ligado',off:'ainda não ligou',suggest:'Sugeridas para fechar',nsuggest:'Nenhuma parada há {n} min ou mais.',
   idle:'parada há {t}',settings:'Ajustes',sLbl:'Sugerir fechar depois de',sUnit:'min parada',save:'Salvar',cancel:'Cancelar',saved:'Salvo.',nFolders:'{n} pastas',older:'Conversas mais antigas',moreN:'Mostrar mais ({n})',tabMain:'Sessões',tabAll:'Todas',search:'Buscar título, pasta ou 1º prompt',allFolders:'Todas as pastas',
-  rootFolder:'(pasta raiz)',showRobots:'mostrar robôs',nAll:'{n} conversas',nHidden:'{n} robôs escondidos',indexing:'indexando {d}/{t}',
+  rootFolder:'(pasta raiz)',showRobots:'mostrar escondidas',nAll:'{n} conversas',nHidden:'{n} escondidas',hidN:'{n} escondidas · mostrar',hidBack:'Esconder de novo',indexing:'indexando {d}/{t}',
   openQ:'Abrir "{x}" num terminal novo?',openBtn:'Abrir',isOpen:'aberta',isRunning:'rodando em outro lugar',prompts:'{n} prompts',
   stop:'Parar depois desta',check_again:'Saiu versão mais nova depois da checagem. Cheque de novo.',agentQ:'{x} tem agente trabalhando. Parar mesmo assim?',agentBusy:'Agente trabalhando',agentBusyS:'agente trabalhando',bgAgent:'agente',bgCmd:'comando',bgAgents:'agentes',bgCmds:'comandos',
   ignL:'Comandos em segundo plano que não contam como trabalho (um por linha, trecho do comando):',closeSug:'Fechar sugeridas',closeSugQ:'Fechar estas {n}?',working:'trabalhando',
@@ -379,6 +381,7 @@ function item(s,kind,job){
    else act(kind==='open'?'close':'reopen',s.id,false,b)};
   li.append(b)}
  return li}
+let SHOWHID=false;
 function draw(st){
  LASTST=st;const job=st.job;
  const flt=Q.q&&Q.scope!=='all';
@@ -400,6 +403,8 @@ function draw(st){
  $('bulk-st').textContent=bulkOn?(job.step||'…'):'';$('b-stop').hidden=!bulkOn||!!job.cancel;
  $('b-closeall').disabled=$('b-reopenall').disabled=!!(job&&job.state==='running');
  OPEN=st.open;CLOSED=st.closed;BATCH=st.last_batch||0;
+ const hn=(st.hidden&&st.hidden.total)||0;$('b-hid').hidden=!hn&&!SHOWHID;
+ $('b-hid').textContent=SHOWHID?L.hidBack:L.hidN.replace('{n}',hn);
  $('b-reopenall').textContent=BATCH?L.reopenAllN.replace('{n}',BATCH):L.reopenAll;
  if(!BATCH)$('b-reopenall').disabled=true;
  lastJob=job}
@@ -409,7 +414,7 @@ function bulkText(job){const r=job.result||{};
  if(job.action==='reopen_all')return !r.reopened.length&&!(r.failed||[]).length?L.noBatch:L.reopenedN.replace('{n}',r.reopened.length)+f;
  return ''}
 async function load(){
- try{const r=await fetch('api/state',{cache:'no-store'});if(!r.ok)throw 0;const st=await r.json();last=Date.now();
+ try{const r=await fetch('api/state'+(SHOWHID?'?hidden=1':''),{cache:'no-store'});if(!r.ok)throw 0;const st=await r.json();last=Date.now();
   $('upd').className='';$('upd').textContent='';draw(st);
   schedule(st.job&&st.job.state==='running'?1500:15000)}
  catch(e){$('upd').className='warn';$('upd').textContent=L.offline;schedule(10000)}}
@@ -432,6 +437,7 @@ async function act(a,id,force,btn){
  if(!ok&&undo)undo();
  load()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+$('b-hid').onclick=()=>{SHOWHID=!SHOWHID;load()};
 load();
 
 // ---------- modal and bottom buttons ----------

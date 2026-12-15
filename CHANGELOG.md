@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0 - 2026-12-15
+
+- Test sessions and subsessions hide on their own. A session whose folder is under a temporary folder (`/tmp`, `/var/folders`), has a `scratchpad`, `_wip` or `_linux-test` folder in its path, or is a subsession (its transcript starts with Code Mode's `repl-mode` entry) is left out of Suggested, Open, Closed and the All tab. A "N hidden" button under the lists shows them (tap again to hide); the All tab's "show robots" box became "show hidden" and counts them too. New settings `hide_cwd` (folder patterns; `[]` turns it off) and `hide_subsessions`. `/api/state` leaves them out and returns a `hidden` count; `/api/state?hidden=1` returns everything, each marked with `hide`.
+
 ## 0.12.2 - 2026-12-15
 
 - Reopen no longer times out on a heavily loaded Mac. Cause (seen at load ~140): the AppleScript call to iTerm was cut at 60 s by session-park, and AppleScript itself gives up on iTerm at 120 s ("AppleEvent timed out -1712"); the wait for the session to come back counted passes, not seconds, so it ran past its 90 s. Now the new-window call runs under a 160 s limit, the wait is a 150 s deadline in real time, and a failed iTerm call is written to the log.
