@@ -165,6 +165,7 @@ class TestHide(Base):
 
     def test_state_hides_and_counts(self):
         self.cfg["hide_cwd"] = self.PATS
+        self.write_session(200, SID, "idle", "t1:@1.%1", cwd="/home/me/open-app")   # the temp dir may itself be /tmp
         sp.REPL_CACHE.clear()
         self.make_sub(SID2)
         sp.save_closed(self.cfg, [{"id": SID2, "name": "sub-a", "cwd": "/home/me/app", "closed_at": 1},
