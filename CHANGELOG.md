@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0 - 2026-12-16
+
+- New setting `hide_first_prompts` (default `[]`): sessions whose very first message starts with one of these prefixes are hidden on their own, with the reason "robot", in Suggested, Open, Closed and the All tab, and counted in the same "N hidden" button. A slash command is written `/name` (for example `/plugin:command`), any other prompt as the start of its text. Use it for sessions a scheduler opens with a fixed command.
+
 ## 0.14.0 - 2026-12-15
 
 - Close and Reopen work while iTerm does not answer (a heavily loaded Mac). Close no longer refuses with `iterm_no_answer`: it stops Claude and kills the tmux session as before, checks the tmux session is really gone (up to 3 tries), and leaves the iTerm tab in `tabs.json` to be closed later. Reopen checks iTerm first (a 15 s window count); if iTerm does not answer it starts the conversation in a new detached tmux session (`claude-retry-sp-*`, Remote Control on, same command as the normal path), so it can be used from the phone, and the result has `window: null` and `detached`. After an iTerm failure, iTerm is skipped for 90 s so a Close all does not wait 20 s per session. Known limit: when iTerm comes back it does not attach a window to that tmux session; attach it by hand with `tmux attach -t <name>`.
