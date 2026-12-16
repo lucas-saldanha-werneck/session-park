@@ -16,7 +16,7 @@ LOCK = threading.RLock()
 CONFIG_LOCK = threading.Lock()
 SEEN_LOCK = threading.Lock()
 ITERM_ID = "com.googlecode.iterm2"
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 
 DEFAULTS = {
     "port": 4392,
@@ -58,6 +58,9 @@ DEFAULTS = {
     "bg_ignore": ["lavish-axi poll"],
     # Conversations whose first typed prompt starts with one of these are robots (tests, pipelines).
     "robot_prompts": [],
+    # Hidden like the test folders (reason "robot"): sessions whose very first message starts with one of these. A slash
+    # command is written as "/name" ("/plugin:command"), anything else is the start of the typed text. [] hides nothing.
+    "hide_first_prompts": [],
     # Hidden from the lists (and counted as "N hidden", one tap shows them): sessions whose folder matches one of
     # these. A pattern starting with "/" is a folder and everything under it; any other is a folder name that may
     # appear anywhere in the path (* and ? allowed). [] hides nothing.
@@ -1599,7 +1602,7 @@ def index_file(path, old=None):
             prompts += count_prompts(chunk[:cut])
             start += cut
             f.seek(start)
-    row.update(cwd=cwd, entrypoint=entry, sidechain=side, first=first[:300], typed=typed, title=title, agent=agent,
+    row.update(opener=head_opener(path), cwd=cwd, entrypoint=entry, sidechain=side, first=first[:300], typed=typed, title=title, agent=agent,
                last=last_ts, prompts=prompts, offset=start, repl=head_repl(path))
     return row
 
@@ -1618,6 +1621,60 @@ def cwd_hidden(cwd, patterns):
         elif any(fnmatch.fnmatchcase(x, pat) for x in segs):
             return True
     return False
+
+
+def opener_text(m):
+    """The first message of a conversation as one line: "/name args" for a slash command, else the typed text.
+    "" for lines that are not a person's or a command's message."""
+    if m.get("type") != "user" or m.get("isMeta") or m.get("isSidechain"):
+        return ""
+    c = (m.get("message") or {}).get("content")
+    if isinstance(c, list):
+        if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+            return ""
+        c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    if not isinstance(c, str):
+        return ""
+    t = c.strip()
+    cmd = re.search(r"<command-name>\s*(.*?)\s*</command-name>", t, re.S)
+    if cmd:
+        args = re.search(r"<command-args>(.*?)</command-args>", t, re.S)
+        return " ".join((cmd.group(1) + " " + (args.group(1) if args else "")).split())[:200]
+    if not t or t.startswith(("<local-command", "<system-reminder", "<bash-", "Caveat:", "<task-notification")):
+        return ""
+    return " ".join(t.split())[:200]
+
+
+def head_opener(path):
+    """The opener (see opener_text) of the transcript at `path`, read from its first bytes ("" if none)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(HEAD)
+    except OSError:
+        return ""
+    for m in _lines(head[:head.rfind(b"\n") + 1]):
+        t = opener_text(m)
+        if t:
+            return t
+    return ""
+
+
+def opener_hidden(opener, patterns):
+    return any(isinstance(pre, str) and pre.strip() and opener.startswith(pre.strip()) for pre in patterns or [])
+
+
+OPENER_CACHE = {}
+
+
+def session_opener(cfg, sid):
+    """Opener of session `sid`, read once (a missing transcript is not cached)."""
+    if sid in OPENER_CACHE:
+        return OPENER_CACHE[sid]
+    p = transcript_path(cfg, sid) if sid else None
+    if not p:
+        return ""
+    OPENER_CACHE[sid] = head_opener(p)
+    return OPENER_CACHE[sid]
 
 
 def head_repl(path):
@@ -1658,6 +1715,8 @@ def hide_reason(cfg, cwd, sid):
         return "test folder"
     if cfg.get("hide_subsessions", True) and is_subsession(cfg, sid):
         return "subsession"
+    if cfg.get("hide_first_prompts") and opener_hidden(session_opener(cfg, sid), cfg.get("hide_first_prompts")):
+        return "robot"
     return ""
 
 
@@ -1674,6 +1733,8 @@ def robot_reason(r, cfg=None):
             return "scheduled (" + name + ")"
     if r.get("sidechain"):
         return "subagent"
+    if (cfg or {}).get("hide_first_prompts") and opener_hidden(r.get("opener") or "", cfg["hide_first_prompts"]):
+        return "robot"
     if cwd_hidden(r.get("cwd"), (cfg or {}).get("hide_cwd")):
         return "test folder"
     if (cfg or {}).get("hide_subsessions", True) and r.get("repl"):
@@ -1805,6 +1866,8 @@ class AllIndex:
             folders[rel] = folders.get(rel, 0) + 1
             if "repl" not in r:        # rows indexed before 0.13.0: read once from the transcript head
                 r["repl"] = head_repl(path)
+            if "opener" not in r:      # rows indexed before 0.15.0
+                r["opener"] = head_opener(path)
             robot = robot_reason(r, self.cfg)
             if robot and not robots:
                 hidden += 1

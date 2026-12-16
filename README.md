@@ -137,6 +137,7 @@ session-park serve           run the page (what the LaunchAgent does)
   "classify_cmd": "claude",
   "all_root": "~/Projects",
   "robot_prompts": [],
+  "hide_first_prompts": [],
   "hide_cwd": ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "scratchpad", "_wip", "_linux-test"],
   "hide_subsessions": true,
   "auto_prompts": [],
@@ -157,6 +158,7 @@ script (default: the newest one in the plugin cache).
 `all_root`: the folder whose conversations the All tab lists. `robot_prompts`: first-prompt prefixes that mark a
 robot. `auto_prompts`: prefixes of prompts typed by automation (for example an auto-resume hook), never used as a title.
 `hide_cwd`: sessions whose folder matches one of these are hidden from Suggested, Open and Closed (and from All) and counted in a "N hidden" button under the lists; one tap shows them, another hides them again. A pattern starting with `/` is a folder and everything under it; any other is a folder name that may appear anywhere in the path (`*` and `?` allowed). `[]` hides nothing. `hide_subsessions`: also hide subsessions (claude-sub, Code Mode), recognised by the `repl-mode` entry Code Mode writes at the start of the transcript; `false` shows them.
+`hide_first_prompts`: sessions whose very first message starts with one of these are hidden like test folders (reason "robot"), in the lists and the All tab. A slash command is written `/name` (`/plugin:command`; arguments follow after a space), anything else is the start of the typed text. `[]` hides nothing.
 `idea_shelf_ideas`: path of idea-shelf's `idea-shelf-ideas` command (empty = the newest version in the plugin cache).
 `idea_inbox`: where the lightbulb leaves ideas (empty = `$IDEA_SHELF_INBOX`, or idea-shelf's default
 `~/.local/share/idea-shelf/inbox`).
