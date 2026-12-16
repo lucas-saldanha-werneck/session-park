@@ -199,16 +199,17 @@ class TestHide(Base):
         self.assertEqual((st["open"], st["hidden"]["open"], st["hidden"]["total"]), ([], 1, 1))
 
     def test_hide_first_prompts(self):
+        PID3 = "d" * 8 + SID[8:]
         d = os.path.join(self.cfg["claude_dir"], "projects", "-p")
         os.makedirs(d, exist_ok=True)
         cmd = "<command-message>x:run</command-message>\n<command-name>/x:run</command-name>"
         with open(os.path.join(d, SID2 + ".jsonl"), "w") as f:
             f.write(json.dumps({"type": "user", "message": {"role": "user", "content": cmd}}) + "\n")
-        with open(os.path.join(d, SID + ".jsonl"), "w") as f:
+        with open(os.path.join(d, PID3 + ".jsonl"), "w") as f:
             f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "hello"}}) + "\n")
         sp.OPENER_CACHE.clear()
         sp.save_closed(self.cfg, [{"id": SID2, "name": "robot", "cwd": "/home/me/app", "closed_at": 1},
-                                  {"id": SID, "name": "person", "cwd": "/home/me/app", "closed_at": 2}])
+                                  {"id": PID3, "name": "person", "cwd": "/home/me/app", "closed_at": 2}])
         self.cfg["hide_first_prompts"] = []
         self.assertEqual(len(sp.state(self.cfg, self.mac, show_hidden=False)["closed"]), 2)
         self.cfg["hide_first_prompts"] = ["/x:run"]
